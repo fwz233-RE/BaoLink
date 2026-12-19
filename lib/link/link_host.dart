@@ -11,6 +11,7 @@ import '../workspace/workspace.dart';
 import 'link_platform.dart';
 import 'link_quota.dart';
 import 'phone_push.dart';
+import 'mic_host_service.dart';
 import 'screen_host_service.dart';
 import 'workspace_bridge.dart';
 
@@ -220,6 +221,7 @@ class LinkHost extends ChangeNotifier {
     required this.workspace,
     LinkPlatform? platform,
     ScreenHostService? screenHost,
+    MicHostService? micHost,
     this.offerLifetime = const Duration(minutes: 10),
     this.customizations,
     this.bots,
@@ -232,7 +234,9 @@ class LinkHost extends ChangeNotifier {
     this.relayHeal = const Duration(seconds: 30),
   }) : platform = platform ?? LinkPlatform.current(),
        screenHost = screenHost ?? ScreenHostService(),
-       _ownsScreenHost = screenHost == null {
+       _ownsScreenHost = screenHost == null,
+       micHost = micHost ?? MicHostService(),
+       _ownsMicHost = micHost == null {
     this.screenHost.addListener(_onScreenHostChanged);
   }
 
@@ -241,6 +245,10 @@ class LinkHost extends ChangeNotifier {
   /// Remote screen streaming and input control host service.
   final ScreenHostService screenHost;
   final bool _ownsScreenHost;
+
+  /// Remote microphone audio passthrough host service.
+  final MicHostService micHost;
+  final bool _ownsMicHost;
 
   /// Claude Code's customizations here, for the phones to list.
   final CustomizationStore? customizations;
@@ -1053,6 +1061,7 @@ class LinkHost extends ChangeNotifier {
     if (screenHost.isActive) {
       await screenHost.stopAll();
     }
+    await micHost.stopAll();
     for (final connection in [..._connections]) {
       await connection.peer.close();
     }
@@ -1416,6 +1425,9 @@ class LinkHost extends ChangeNotifier {
           channel,
         );
       }
+      if (method == LinkMethods.micStream) {
+        return micHost.handleChannel(connection.peer, params, channel);
+      }
       throw LinkRemoteException(LinkErrors.unknown, 'No such channel: $method');
     };
     connection
@@ -1544,6 +1556,9 @@ class LinkHost extends ChangeNotifier {
     _syncAdvert();
     if (_ownsScreenHost) {
       screenHost.dispose();
+    }
+    if (_ownsMicHost) {
+      micHost.dispose();
     }
     super.dispose();
   }

@@ -17,6 +17,10 @@
 
 **BaoLink** is a dedicated native desktop-to-desktop remote companion client built on [BaoCode](https://github.com/baocode-dev/baocode). While your primary workstation runs BaoCode, BaoLink lets you take full control of all remote AI agent sessions, codebases, and live H.264 desktop screens from another **Windows PC**, **Linux x86_64 laptop**, or **Linux ARM64 SBC / device** over sub-millisecond LAN TCP or NAT-traversing Iroh QUIC P2P.
 
+<p align="center">
+  <img src="assets/branding/workbench_preview.png" width="96%" alt="BaoLink Live Remote AI Workbench Preview" />
+</p>
+
 ## Key Features
 
 - **Dual-Path Encrypted Connectivity (`baocode/link/2`)**
@@ -27,7 +31,7 @@
 - **Rate-Limit-Safe Passive Quota Sync**
   - 100% aligned with BaoCode's official 5-minute cooldown protection (`force: false`): zero background polling requests—quota updates arrive passively from the remote host's `open` and `session` events, with on-demand manual refresh when clicked.
 - **Low-Latency H.264 Remote Screen & Virtual Display (`bao_screen`)**
-  - Built-in H.264 screen streaming over `screenStream` (OpenH264 / MediaFoundation), multi-monitor & virtual display switching, remote resolution presets, full mouse/keyboard/scroll HID control, bidirectional clipboard sync, and Windows WeChat Z-order privacy masking.
+  - Built-in H.264 screen streaming over `screenStream` (OpenH264 / MediaFoundation), compact icon-only toolbar toggles (HID control, WeChat anti-touch guard, and real-time 48 kHz microphone audio passthrough to the host PC), multi-monitor switching, and bidirectional clipboard sync.
 - **Zero-SSH Remote File Tree & Diff Viewer (`LinkProjectHost`)**
   - Browse remote project files, inspect syntax-highlighted code and side-by-side Monaco Git diffs, preview images, and perform remote file CRUD operations directly over `baocode/link/2`.
 

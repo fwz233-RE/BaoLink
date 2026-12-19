@@ -244,11 +244,14 @@ class AgentThread {
 
   /// A turn ended since the user last looked.
   bool get unread =>
-      (_session == null && remoteUnread) ||
+      remoteUnread ||
       (_session?.lastTurnEndSeq ?? 0) > _seenSeq;
 
   void _markSeen() {
     remoteUnread = false;
+    if (remoteStatus == ThreadStatus.unread) {
+      remoteStatus = ThreadStatus.idle;
+    }
     _seenSeq = _session?.lastTurnEndSeq ?? 0;
   }
 
@@ -1375,6 +1378,7 @@ class Workspace extends ChangeNotifier implements ColorThemeStorage {
   /// Shows [thread] in [folder]'s tabs, as one of them if it was not.
   void openIdeChat(String folder, AgentThread thread) {
     _addIdeChat(folder, thread);
+    _recordThreadSeen(thread, save: false);
     _markShownSeen();
     _save();
     notifyListeners();
@@ -1918,6 +1922,8 @@ class Workspace extends ChangeNotifier implements ColorThemeStorage {
   void Function(String sessionId, bool archived)? onRemoteArchiveSession;
   void Function(String projectPath, bool pinned)? onRemotePinProject;
   void Function(String projectPath)? onRemoteHideProject;
+  void Function(List<String> sessionIds, {bool all})? onRemoteMarkSeen;
+  final Map<String, int> _remoteSeenAtMs = {};
   String? _remoteDesktopId;
 
   void clearRemoteLinkState() {
@@ -1974,6 +1980,7 @@ class Workspace extends ChangeNotifier implements ColorThemeStorage {
     }
 
     final seenSessionIds = <String>{};
+    var seenDirty = false;
     for (final summary in state.sessions) {
       final proj = projectById[summary.project];
       if (proj == null) continue;
@@ -1982,9 +1989,20 @@ class Workspace extends ChangeNotifier implements ColorThemeStorage {
       final mappedStatus = switch (summary.status) {
         LinkSessionStatus.needsInput => ThreadStatus.needsInput,
         LinkSessionStatus.running => ThreadStatus.running,
-        LinkSessionStatus.idle =>
-            summary.unread ? ThreadStatus.unread : ThreadStatus.idle,
+        LinkSessionStatus.idle => ThreadStatus.idle,
       };
+      bool effectivelyUnread;
+      if (!summary.unread) {
+        if (_remoteSeenAtMs.remove(summary.id) != null) {
+          seenDirty = true;
+        }
+        effectivelyUnread = false;
+      } else {
+        final seenMs = _remoteSeenAtMs[summary.id];
+        effectivelyUnread =
+            seenMs == null ||
+            summary.updatedAt.millisecondsSinceEpoch > seenMs;
+      }
       final existing = _threads.where((t) => t.id == summary.id).firstOrNull;
       if (existing != null) {
         existing.project = proj;
@@ -1992,8 +2010,14 @@ class Workspace extends ChangeNotifier implements ColorThemeStorage {
         existing.updatedAt = summary.updatedAt;
         existing.pinned = summary.pinned;
         existing.remoteStatus = mappedStatus;
-        existing.remoteUnread = summary.unread;
+        existing.remoteUnread = effectivelyUnread;
+        if (effectivelyUnread && _windowActive && isShown(existing)) {
+          if (_recordThreadSeen(existing, save: false)) {
+            seenDirty = true;
+          }
+        }
         _keepMarks(existing, save: false);
+        _snapshots[existing] = existing._snapshot;
       } else {
         _addKept(
           kernels.first,
@@ -2009,8 +2033,14 @@ class Workspace extends ChangeNotifier implements ColorThemeStorage {
         if (added != null) {
           added.pinned = summary.pinned;
           added.remoteStatus = mappedStatus;
-          added.remoteUnread = summary.unread;
+          added.remoteUnread = effectivelyUnread;
+          if (effectivelyUnread && _windowActive && isShown(added)) {
+            if (_recordThreadSeen(added, save: false)) {
+              seenDirty = true;
+            }
+          }
           _keepMarks(added, save: false);
+          _snapshots[added] = added._snapshot;
         }
       }
     }
@@ -2038,6 +2068,10 @@ class Workspace extends ChangeNotifier implements ColorThemeStorage {
         select(startAgent(_projects.first));
       }
     }
+    if (_markShownSeen()) {
+      seenDirty = false;
+    }
+    if (seenDirty) _save();
     _loading = false;
     if (!_loaded.isCompleted) _loaded.complete();
     notifyListeners();
@@ -3497,6 +3531,13 @@ class Workspace extends ChangeNotifier implements ColorThemeStorage {
       if (sidebar['foldedAsides'] case final List<Object?> folded) {
         _foldedAsides.addAll(folded.whereType<String>());
       }
+      if (sidebar['remoteSeenAt'] case final Map<Object?, Object?> seenMap) {
+        for (final MapEntry(:key, :value) in seenMap.entries) {
+          if (key is String && value is num) {
+            _remoteSeenAtMs[key] = value.toInt();
+          }
+        }
+      }
     }
     if (kept['workspaces'] case final List<Object?> workspaces) {
       final root = workspaceDirectories.root;
@@ -3642,6 +3683,11 @@ class Workspace extends ChangeNotifier implements ColorThemeStorage {
             id: {'parent': aside.parent, 'from': aside.from, 'at': ?aside.at},
         },
         'foldedAsides': [..._foldedAsides],
+        if (_remoteSeenAtMs.isNotEmpty)
+          'remoteSeenAt': {
+            for (final MapEntry(:key, :value) in _remoteSeenAtMs.entries)
+              key: value,
+          },
       },
       'ide': {
         'folder': ?_ideFolder,
@@ -3808,7 +3854,7 @@ class Workspace extends ChangeNotifier implements ColorThemeStorage {
       _save();
     }
     // What ends in view is seen, while the window is in front.
-    if (_windowActive && isShown(thread)) thread._markSeen();
+    if (_windowActive && isShown(thread)) _recordThreadSeen(thread);
     if (session.lastTurnEndSeq > thread._completedSeq) {
       thread._completedSeq = session.lastTurnEndSeq;
       if (!session.lastTurnInterrupted) {
@@ -3923,10 +3969,45 @@ class Workspace extends ChangeNotifier implements ColorThemeStorage {
               },
             });
 
+  bool _recordThreadSeen(
+    AgentThread thread, {
+    bool notifyRemote = true,
+    bool save = true,
+  }) {
+    thread._markSeen();
+    _snapshots[thread] = thread._snapshot;
+    var dirty = false;
+    if (thread.id case final String id when id.isNotEmpty) {
+      final ms = thread.updatedAt.millisecondsSinceEpoch;
+      final prev = _remoteSeenAtMs[id];
+      if (prev == null || ms > prev) {
+        _remoteSeenAtMs[id] = ms;
+        while (_remoteSeenAtMs.length > 600) {
+          _remoteSeenAtMs.remove(_remoteSeenAtMs.keys.first);
+        }
+        dirty = true;
+      }
+      if (notifyRemote) {
+        onRemoteMarkSeen?.call([id]);
+      }
+    }
+    if (dirty && save) _save();
+    return dirty;
+  }
+
+  /// Marks a single [thread] as seen (e.g. when opened or marked read remotely).
+  void markThreadSeen(AgentThread thread, {bool notifyRemote = false}) {
+    final wasUnread = thread.unread || thread.remoteUnread;
+    _recordThreadSeen(thread, notifyRemote: notifyRemote);
+    if (wasUnread) notifyListeners();
+  }
+
   /// Marks every unread agent listed in the sidebar as seen without
   /// touching those waiting on the user ([ThreadStatus.needsInput]).
   void markAllUnreadSeen() {
     var changed = false;
+    var seenDirty = false;
+    final markedIds = <String>[];
     for (final thread in _threads) {
       if (thread.archived ||
           isHidden(thread.project) ||
@@ -3934,9 +4015,17 @@ class Workspace extends ChangeNotifier implements ColorThemeStorage {
           thread.shownStatus != ThreadStatus.unread) {
         continue;
       }
-      thread._markSeen();
-      _snapshots[thread] = thread._snapshot;
+      if (_recordThreadSeen(thread, notifyRemote: false, save: false)) {
+        seenDirty = true;
+      }
+      if (thread.id case final String id when id.isNotEmpty) {
+        markedIds.add(id);
+      }
       changed = true;
+    }
+    if (seenDirty) _save();
+    if (markedIds.isNotEmpty) {
+      onRemoteMarkSeen?.call(markedIds, all: true);
     }
     if (changed) notifyListeners();
   }
@@ -3946,12 +4035,15 @@ class Workspace extends ChangeNotifier implements ColorThemeStorage {
   bool _markShownSeen() {
     if (!_windowActive) return false;
     var changed = false;
+    var seenDirty = false;
     for (final thread in _threads) {
       if (!thread.unread || !isShown(thread)) continue;
-      thread._markSeen();
-      _snapshots[thread] = thread._snapshot;
+      if (_recordThreadSeen(thread, save: false)) {
+        seenDirty = true;
+      }
       changed = true;
     }
+    if (seenDirty) _save();
     return changed;
   }
 
@@ -4128,8 +4220,7 @@ class Workspace extends ChangeNotifier implements ColorThemeStorage {
   }
 
   void _focus(AgentThread thread) {
-    thread._markSeen();
-    _snapshots[thread] = thread._snapshot;
+    _recordThreadSeen(thread);
     // An aside shows where the one it was asked beside does, or another
     // of its asides, in its place; and that one where its aside does.
     if (!_grid.contains(thread) && !_grid.isCovered(thread)) {

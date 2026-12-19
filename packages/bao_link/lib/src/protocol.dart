@@ -368,6 +368,14 @@ abstract final class LinkMethods {
   /// `{"project", "path"}`: deletes a file or folder inside `project`.
   static const deleteFile = 'deleteFile';
 
+  /// `{"session"?, "sessions"?, "all"?}`: marks one or more sessions (or all
+  /// unread sidebar sessions when `all` is true) as seen on the desktop.
+  static const markSeen = 'markSeen';
+
+  /// Long-lived duplex binary channel ([LinkPeer.openChannel]) streaming
+  /// real-time 16-bit mono PCM microphone audio from client to desktop.
+  static const micStream = 'micStream';
+
   /// Those whose answers, or requests, can be large: each goes on a stream
   /// of its own (see [LinkPeer]), holding up nothing else. A picture sent
   /// (the user's, a bot's) is up to a megabyte: on the control stream, an

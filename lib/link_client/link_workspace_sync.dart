@@ -77,6 +77,18 @@ class LinkWorkspaceSync {
             .catchError((Object _) => null),
       );
     };
+    workspace.onRemoteMarkSeen = (sessionIds, {all = false}) {
+      final peer = controller.peer;
+      if (peer == null || peer.isClosed) return;
+      unawaited(
+        peer
+            .call(LinkMethods.markSeen, {
+              if (sessionIds.isNotEmpty) 'sessions': sessionIds,
+              if (all) 'all': true,
+            })
+            .catchError((Object _) => null),
+      );
+    };
   }
 
   void _onControllerChanged() {

@@ -17,6 +17,10 @@
 
 **BaoLink** 是基于 [BaoCode](https://github.com/baocode-dev/baocode) 构建的**纯远端被控连接工作台（Desktop-to-Desktop Companion Client）**。当你的主力开发机（Windows / macOS / Linux）运行着 BaoCode 时，你可以在另一台 **Linux 轻薄本（x86_64）**、**ARM64 开发板/Linux 设备（aarch64）** 或 **Windows 电脑** 上打开 BaoLink，通过局域网直连或 Iroh P2P 加密隧道，以原生 GPU 渲染帧率无缝接管远端所有 AI 会话、代码仓库与实时远程桌面。
 
+<p align="center">
+  <img src="assets/branding/workbench_preview.png" width="96%" alt="BaoLink 跨设备远程 AI 工作台实拍预览" />
+</p>
+
 ## 核心特性
 
 - **双栈零配置互联（`baocode/link/2`）**
@@ -29,7 +33,7 @@
   - **零额外后台轮询**：严格遵循被控端 BaoCode 原生的 5 分钟冷却保护（`force: false`），纯被动订阅 `open` / `session` 事件推送更新顶栏与上下文用量面板（如 `Gemini 5h / 7d`），仅在手动点击刷新按钮时触发单次查询并附带旋转动效反馈。
 - **低延迟 H.264 远程桌面与虚拟屏控制（`bao_screen`）**
   - **原生硬件/OpenH264 & MediaFoundation 解码**：在工作台内直接打开 `screenStream` 远程屏幕标签页，支持多显示器切换、无头虚拟显示器（Virtual Display）与远端分辨率热切换。
-  - **键鼠 HID 与双向剪贴板**：支持完整鼠标移动/拖拽/滚轮、键盘快捷键透传、远端剪贴板读写同步，以及 Windows 被控端微信窗口 Z-Order 隐私遮罩同步。
+  - **键鼠 HID、远程传麦与防误触三合一图标开关**：工具栏内置无文字紧凑三图标开关（键鼠直控、Windows 微信窗口防误触保护、实时麦克风语音传入被控电脑），支持完整鼠标/滚轮/快捷键透传与双向剪贴板同步。
 - **免 SSH 远端代码浏览与编辑（`LinkProjectHost`）**
   - 无需在 Windows 被控端额外部署 SSH 服务，直接通过 `baocode/link/2` 协议浏览远端目录树、查看语法高亮源码与 Monaco 并排 Git Diff、预览图片，并支持远端文件新建、编辑保存、重命名与删除（需被控端支持对应文件写接口）。
 

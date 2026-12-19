@@ -3,6 +3,7 @@ import 'package:flutter/widgets.dart' show IconData;
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:bao_link/bao_link.dart';
 import 'package:baocode/chat/chat_models.dart';
 import 'package:baocode/chat/chat_session.dart';
 import 'package:baocode/chat/composer/composer_files.dart';
@@ -542,6 +543,107 @@ void main() {
     });
     expect(clientController.quotaSummaryText, 'Gemini 5h 74% / 7d 31%');
     expect(forcedQuotaCalls, 0);
+  });
+
+  test('Clicking unread session or markAllUnreadSeen permanently suppresses stale remote unread yellow dot until updatedAt advances', () async {
+    final t0 = DateTime.fromMillisecondsSinceEpoch(1700000000000);
+    final t1 = DateTime.fromMillisecondsSinceEpoch(1700000060000);
+    final markSeenCalls = <(List<String>, bool)>[];
+    clientWorkspace.onRemoteMarkSeen = (ids, {all = false}) {
+      markSeenCalls.add((List<String>.of(ids), all));
+    };
+
+    LinkState buildState({
+      required bool unreadA,
+      required DateTime updatedA,
+      required bool unreadB,
+      required DateTime updatedB,
+    }) =>
+        LinkState(
+          device: const DeviceInfo(
+            name: 'DESKTOP-7B4CSO4',
+            kind: 'windows',
+            system: 'Windows 11 Home',
+          ),
+          projects: const [
+            ProjectInfo(id: 'p1', name: 'baocode', path: '~/code/baocode'),
+          ],
+          sessions: [
+            SessionSummary(
+              id: 'sess-active',
+              project: 'p1',
+              title: 'Active Thread',
+              updatedAt: DateTime.fromMillisecondsSinceEpoch(1700000100000),
+              status: LinkSessionStatus.idle,
+              unread: false,
+            ),
+            SessionSummary(
+              id: 'sess-unread-a',
+              project: 'p1',
+              title: 'Unread Thread A',
+              updatedAt: updatedA,
+              status: LinkSessionStatus.idle,
+              unread: unreadA,
+            ),
+            SessionSummary(
+              id: 'sess-unread-b',
+              project: 'p1',
+              title: 'Unread Thread B',
+              updatedAt: updatedB,
+              status: LinkSessionStatus.idle,
+              unread: unreadB,
+            ),
+          ],
+        );
+
+    // Initial remote push: sess-active is selected; A and B are unread in background.
+    clientWorkspace.applyRemoteLinkState(
+      buildState(unreadA: true, updatedA: t0, unreadB: true, updatedB: t0),
+      desktopId: 'win-desk',
+    );
+    final threadActive = clientWorkspace.threads.firstWhere((t) => t.id == 'sess-active');
+    final threadA = clientWorkspace.threads.firstWhere((t) => t.id == 'sess-unread-a');
+    final threadB = clientWorkspace.threads.firstWhere((t) => t.id == 'sess-unread-b');
+    expect(threadA.shownStatus, ThreadStatus.unread);
+    expect(threadB.shownStatus, ThreadStatus.unread);
+
+    // 1. User clicks unread Thread A in BaoLink, then switches back to Active Thread.
+    clientWorkspace.select(threadA);
+    expect(threadA.shownStatus, ThreadStatus.idle);
+    expect(markSeenCalls.any((c) => c.$1.contains('sess-unread-a')), isTrue);
+    clientWorkspace.select(threadActive);
+
+    // 2. Legacy BaoCode 2.0.14 host keeps broadcasting unread:true with the SAME updatedAt t0!
+    clientWorkspace.applyRemoteLinkState(
+      buildState(unreadA: true, updatedA: t0, unreadB: true, updatedB: t0),
+      desktopId: 'win-desk',
+    );
+    // Thread A's yellow dot MUST NOT reappear!
+    expect(threadA.shownStatus, ThreadStatus.idle);
+    expect(threadA.unread, isFalse);
+    // Thread B was not clicked yet, so it remains unread.
+    expect(threadB.shownStatus, ThreadStatus.unread);
+
+    // 3. User clicks markAllUnreadSeen (e.g. from sidebar bell popover) while Thread B's _session is still null.
+    clientWorkspace.markAllUnreadSeen();
+    expect(threadB.shownStatus, ThreadStatus.idle);
+    expect(markSeenCalls.any((c) => c.$2 && c.$1.contains('sess-unread-b')), isTrue);
+
+    // Stale remote push with unread:true at t0 still MUST NOT resurrect Thread B's yellow dot!
+    clientWorkspace.applyRemoteLinkState(
+      buildState(unreadA: true, updatedA: t0, unreadB: true, updatedB: t0),
+      desktopId: 'win-desk',
+    );
+    expect(threadA.shownStatus, ThreadStatus.idle);
+    expect(threadB.shownStatus, ThreadStatus.idle);
+
+    // 4. When a genuinely NEW turn finishes on Thread A at t1 > t0, the unread dot properly lights up!
+    clientWorkspace.applyRemoteLinkState(
+      buildState(unreadA: true, updatedA: t1, unreadB: true, updatedB: t0),
+      desktopId: 'win-desk',
+    );
+    expect(threadA.shownStatus, ThreadStatus.unread);
+    expect(threadB.shownStatus, ThreadStatus.idle);
   });
 }
 

@@ -610,6 +610,9 @@ class WorkspaceBridge {
         if (bots?.botAt(thread.project.path) case final bot?) {
           bots!.seen(bot);
         }
+        if (params['markSeen'] != false) {
+          workspace.markThreadSeen(thread);
+        }
         _follows.remove(id)?.dispose();
         final follow = _follows[id] = _Follow(
           id: id,
@@ -787,6 +790,27 @@ class WorkspaceBridge {
           params['pinned'] == true,
         );
         return null;
+      case LinkMethods.markSeen:
+        if (params['all'] == true) {
+          workspace.markAllUnreadSeen();
+        }
+        final seenIds = <String>[
+          if (params['session'] case final String s when s.isNotEmpty) s,
+          if (params['sessions'] case final List<Object?> list)
+            ...list.whereType<String>().where((s) => s.isNotEmpty),
+        ];
+        for (final sid in seenIds) {
+          try {
+            final t = _thread(sid);
+            if (bots?.botAt(t.project.path) case final bot?) {
+              bots!.seen(bot);
+            }
+            workspace.markThreadSeen(t);
+          } on LinkRemoteException {
+            // Ignore unknown or deleted session ids.
+          }
+        }
+        return {'ok': true};
       case LinkMethods.archive:
         workspace.setArchived(_thread(params['session']), true);
         return null;

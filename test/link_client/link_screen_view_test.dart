@@ -1,10 +1,13 @@
 import 'dart:async';
+import 'dart:typed_data';
 
 import 'package:bao_link/bao_link.dart';
 import 'package:bao_screen/bao_screen.dart';
+import 'package:baocode/link/mic_host_service.dart';
 import 'package:baocode/link/screen_host_service.dart';
 import 'package:baocode/link_client/link_client_controller.dart';
 import 'package:baocode/link_client/link_connection_bar.dart';
+import 'package:baocode/link_client/link_mic_streamer.dart';
 import 'package:baocode/link_client/link_screen_view.dart';
 import 'package:flutter/gestures.dart' as gestures;
 import 'package:flutter/material.dart';
@@ -289,12 +292,13 @@ void main() {
     expect(scrollEv.dx, closeTo(0.5, 0.01));
     expect(scrollEv.dy, closeTo(-1.0, 0.01));
 
-    // 5. Direct Unicode text submit injects UnicodeTextEvent.
-    await tester.enterText(find.byType(TextField), '你好远程桌面');
-    await tester.testTextInput.receiveAction(TextInputAction.done);
-    await tester.pump(const Duration(milliseconds: 40));
-    final textEv = fakeHost.injected.whereType<UnicodeTextEvent>().single;
-    expect(textEv.text, '你好远程桌面');
+    // 5. Bottom text input bar is removed and top toolbar renders 3 textless icon-only toggles.
+    expect(find.byType(TextField), findsNothing);
+    expect(find.text('键鼠直控: 开'), findsNothing);
+    expect(find.text('微信防误触: 开'), findsNothing);
+    expect(find.byKey(const Key('baolink_toggle_control')), findsOneWidget);
+    expect(find.byKey(const Key('baolink_toggle_wechat_guard')), findsOneWidget);
+    expect(find.byKey(const Key('baolink_toggle_mic')), findsOneWidget);
 
     await tester.pumpWidget(const SizedBox.shrink());
     await tester.pump(const Duration(milliseconds: 50));
@@ -558,7 +562,7 @@ void main() {
       );
       await tester.pump(const Duration(milliseconds: 80));
       expect(find.byType(Texture), findsOneWidget);
-      expect(find.text('微信防误触: 开'), findsOneWidget);
+      expect(find.byTooltip('微信防误触: 开'), findsOneWidget);
 
       // Feed a live Z-order snapshot:
       // - Top layer: Chrome/Editor standing in front on left side (0.05..0.40, 0.10..0.90)
@@ -612,10 +616,10 @@ void main() {
       await tester.pump(const Duration(milliseconds: 30));
       expect(fakeHost.injected.whereType<KeyCodeEvent>(), isEmpty);
 
-      // 4. Toggling toolbar '微信防误触: 开' -> '微信防误触: 关' temporarily allows clicking WeChat.
-      await tester.tap(find.text('微信防误触: 开'));
+      // 4. Toggling icon-only WeChat guard button temporarily allows clicking WeChat.
+      await tester.tap(find.byKey(const Key('baolink_toggle_wechat_guard')));
       await tester.pump(const Duration(milliseconds: 30));
-      expect(find.text('微信防误触: 关'), findsOneWidget);
+      expect(find.byTooltip('微信防误触: 关'), findsOneWidget);
 
       fakeHost.injected.clear();
       await tester.tapAt(
@@ -726,6 +730,148 @@ void main() {
       await tester.pump(const Duration(milliseconds: 50));
     },
   );
+
+  testWidgets(
+    'LinkScreenView microphone icon toggle streams real-time 48kHz PCM over LinkMethods.micStream and stops cleanly',
+    (tester) async {
+      await tester.binding.setSurfaceSize(const Size(1650, 850));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+
+      final net = MemoryLinkNetwork();
+      final hostNode = net.node('host-mic');
+      final clientNode = net.node('client-mic');
+
+      final fakeHost = _FakeScreenHost();
+      final screenHostService = ScreenHostService(
+        host: fakeHost,
+        virtualDisplayIdleDisableDelay: Duration.zero,
+      )..configure(allowView: true, allowControl: true);
+
+      final receivedMicFrames = <Uint8List>[];
+      int? receivedRate;
+      int? receivedChannels;
+      final micHostService = MicHostService(
+        onFrameForTest: (frame, rate, channels) {
+          receivedMicFrames.add(Uint8List.fromList(frame));
+          receivedRate = rate;
+          receivedChannels = channels;
+        },
+      );
+
+      LinkPeer? serverPeer;
+      final serverSub = hostNode.incoming.listen((conn) async {
+        serverPeer = await LinkPeer.accept(
+          conn,
+          onChannel: (method, params, channel) {
+            if (method == LinkMethods.micStream) {
+              return micHostService.handleChannel(serverPeer!, params, channel);
+            }
+            return screenHostService.handleChannel(
+              serverPeer!,
+              'BaoLink',
+              params,
+              channel,
+            );
+          },
+        );
+      });
+
+      LinkPeer? connectedClient;
+      unawaited(() async {
+        final c = await clientNode.connect(const LinkAddress('host-mic'));
+        connectedClient = await LinkPeer.connect(c);
+      }());
+      await tester.pump(const Duration(milliseconds: 60));
+      final clientPeer = connectedClient!;
+
+      final ctrl = _TestLinkClientController(clientPeer);
+      final fakeViewer = _FakeScreenViewer();
+      final fakeMic = _FakeMicCapturer();
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: SizedBox(
+              width: 1600,
+              height: 800,
+              child: LinkScreenView(
+                controller: ctrl,
+                viewerFactory: () => fakeViewer,
+                micCapturerFactory: () => fakeMic,
+                enableWeChatBoundsServer: false,
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pump(const Duration(milliseconds: 80));
+
+      expect(find.byTooltip('麦克风传入电脑: 关'), findsOneWidget);
+      await tester.tap(find.byKey(const Key('baolink_toggle_mic')));
+      await tester.pump(const Duration(milliseconds: 60));
+
+      expect(fakeMic.started, isTrue);
+      expect(find.byTooltip('麦克风传入电脑: 开'), findsOneWidget);
+
+      final sampleFrame = Uint8List(1920);
+      final bd = ByteData.sublistView(sampleFrame);
+      for (var i = 0; i < 960; i++) {
+        bd.setInt16(i * 2, (i.isEven ? 9000 : -9000), Endian.little);
+      }
+      fakeMic.emitFrame(sampleFrame);
+      await tester.pump(const Duration(milliseconds: 60));
+
+      expect(receivedRate, 48000);
+      expect(receivedChannels, 1);
+      expect(receivedMicFrames.length, 1);
+      expect(receivedMicFrames.single.length, 1920);
+
+      // Toggle mic off -> stops capturer and closes channel cleanly.
+      await tester.tap(find.byKey(const Key('baolink_toggle_mic')));
+      await tester.pump(const Duration(milliseconds: 60));
+      expect(fakeMic.started, isFalse);
+      expect(find.byTooltip('麦克风传入电脑: 关'), findsOneWidget);
+
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump(const Duration(milliseconds: 50));
+      ctrl.dispose();
+      micHostService.dispose();
+      unawaited(clientPeer.close());
+      unawaited(serverPeer?.close() ?? Future.value());
+      unawaited(serverSub.cancel());
+      screenHostService.dispose();
+      unawaited(clientNode.close());
+      unawaited(hostNode.close());
+      await tester.pump(const Duration(seconds: 2));
+    },
+  );
+}
+
+class _FakeMicCapturer extends MicPcmCapturer {
+  final StreamController<Uint8List> _ctrl =
+      StreamController<Uint8List>.broadcast();
+  bool started = false;
+
+  @override
+  int get sampleRate => 48000;
+
+  @override
+  int get channels => 1;
+
+  @override
+  Stream<Uint8List> get frames => _ctrl.stream;
+
+  void emitFrame(Uint8List frame) => _ctrl.add(frame);
+
+  @override
+  Future<void> start() async {
+    started = true;
+  }
+
+  @override
+  Future<void> stop() async {
+    started = false;
+  }
 }
 
 class _HeaderTestController extends LinkClientController {

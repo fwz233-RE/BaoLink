@@ -11,6 +11,7 @@ import 'package:flutter/services.dart';
 import '../theme/app_theme.dart';
 import '../theme/codicons.dart';
 import 'link_client_controller.dart';
+import 'link_mic_streamer.dart';
 
 /// Embedded desktop-to-desktop H.264 Remote Screen Viewer & HID Controller
 /// speaking `bao_screen` over `LinkPeer.openChannel('screenStream')`.
@@ -170,6 +171,7 @@ class LinkScreenView extends StatefulWidget {
     super.key,
     required this.controller,
     this.viewerFactory,
+    this.micCapturerFactory,
     this.enableWeChatBoundsServer,
     this.wechatGuardPort = 19877,
     this.wechatGuardStream,
@@ -177,6 +179,7 @@ class LinkScreenView extends StatefulWidget {
 
   final LinkClientController controller;
   final BaoScreenViewer Function()? viewerFactory;
+  final MicPcmCapturer Function()? micCapturerFactory;
   final bool? enableWeChatBoundsServer;
   final int wechatGuardPort;
   final Stream<WeChatGuardSnapshot>? wechatGuardStream;
@@ -188,8 +191,6 @@ class LinkScreenView extends StatefulWidget {
 class _LinkScreenViewState extends State<LinkScreenView>
     with WidgetsBindingObserver {
   final FocusNode _stageFocus = FocusNode(debugLabel: 'BaoLinkScreenStage');
-  final FocusNode _textSendFocus = FocusNode(debugLabel: 'BaoLinkScreenText');
-  final TextEditingController _textSendController = TextEditingController();
 
   BaoScreenViewer? _viewer;
   int? _textureId;
@@ -226,6 +227,14 @@ class _LinkScreenViewState extends State<LinkScreenView>
   StreamSubscription<Socket>? _wechatServerSub;
   final Set<Socket> _wechatClients = {};
   StreamSubscription<WeChatGuardSnapshot>? _wechatStreamSub;
+
+  bool _micEnabled = false;
+  bool _micStarting = false;
+  double _micLevel = 0.0;
+  DateTime _lastMicUiTick = DateTime.fromMillisecondsSinceEpoch(0);
+  MicPcmCapturer? _micCapturer;
+  StreamSubscription<Uint8List>? _micFrameSub;
+  LinkChannel? _micChannel;
 
   Timer? _clipboardPollTimer;
   Timer? _clipboardFastPullTimer;
@@ -286,7 +295,20 @@ class _LinkScreenViewState extends State<LinkScreenView>
       _wechatServer = server;
       _wechatServerSub = server.listen(
         (client) {
+          client.setOption(SocketOption.tcpNoDelay, true);
           _wechatClients.add(client);
+          if (_micEnabled && _micChannel == null) {
+            final capturer = _micCapturer;
+            if (capturer != null) {
+              _writeCompanionMicPacketTo(
+                client,
+                CompanionMicProtocol.encodeStart(
+                  sampleRate: capturer.sampleRate,
+                  channels: capturer.channels,
+                ),
+              );
+            }
+          }
           utf8.decoder
               .bind(client)
               .transform(const LineSplitter())
@@ -309,6 +331,139 @@ class _LinkScreenViewState extends State<LinkScreenView>
       );
     } on Object {
       // Best-effort LAN TCP listener; safe to ignore if port is unavailable.
+    }
+  }
+
+  void _writeCompanionMicPacketTo(Socket socket, Uint8List packet) {
+    try {
+      socket.add(packet);
+    } on Object {
+      _wechatClients.remove(socket);
+      socket.destroy();
+    }
+  }
+
+  void _broadcastCompanionMicPacket(Uint8List packet) {
+    for (final client in List<Socket>.of(_wechatClients)) {
+      _writeCompanionMicPacketTo(client, packet);
+    }
+  }
+
+  Future<void> _toggleMic() async {
+    if (_micStarting) return;
+    if (_micEnabled) {
+      await _stopMicStream(notifyUi: true);
+      if (_controlEnabled) _stageFocus.requestFocus();
+      return;
+    }
+
+    setState(() => _micStarting = true);
+    final capturer =
+        (widget.micCapturerFactory ?? () => SystemMicPcmCapturer())();
+    LinkChannel? openedChannel;
+    try {
+      final peer = widget.controller.peer;
+      if (peer != null && !peer.isClosed) {
+        try {
+          openedChannel = await peer.openChannel(LinkMethods.micStream, {
+            'rate': capturer.sampleRate,
+            'channels': capturer.channels,
+            'format': 's16le',
+          });
+        } on Object {
+          openedChannel = null;
+        }
+      }
+
+      if (openedChannel == null && _wechatClients.isEmpty) {
+        _showNotice('被控端未连接麦克风接收服务');
+        return;
+      }
+
+      await capturer.start();
+      if (!mounted) {
+        await capturer.stop();
+        await openedChannel?.close();
+        return;
+      }
+
+      _micCapturer = capturer;
+      _micChannel = openedChannel;
+      if (openedChannel == null) {
+        _broadcastCompanionMicPacket(
+          CompanionMicProtocol.encodeStart(
+            sampleRate: capturer.sampleRate,
+            channels: capturer.channels,
+          ),
+        );
+      }
+
+      _micFrameSub = capturer.frames.listen((chunk) {
+        if (!_micEnabled) return;
+        final ch = _micChannel;
+        if (ch != null && !ch.isClosed) {
+          unawaited(ch.send(chunk).catchError((Object _) {}));
+        } else if (_wechatClients.isNotEmpty) {
+          _broadcastCompanionMicPacket(CompanionMicProtocol.encodePcm(chunk));
+        }
+        final now = DateTime.now();
+        if (mounted &&
+            now.difference(_lastMicUiTick) >=
+                const Duration(milliseconds: 80)) {
+          _lastMicUiTick = now;
+          final level = MicPcmCapturer.computeLevel(chunk);
+          if ((level - _micLevel).abs() >= 0.04 || (level == 0 && _micLevel > 0)) {
+            setState(() => _micLevel = level);
+          }
+        }
+      });
+
+      setState(() {
+        _micEnabled = true;
+        _micLevel = 0.0;
+      });
+      _showNotice('麦克风已接入远端电脑');
+    } on Object catch (error) {
+      await capturer.stop();
+      await openedChannel?.close();
+      _showNotice('开启麦克风失败: $error');
+    } finally {
+      if (mounted) {
+        setState(() => _micStarting = false);
+      } else {
+        _micStarting = false;
+      }
+      if (_controlEnabled && mounted) _stageFocus.requestFocus();
+    }
+  }
+
+  Future<void> _stopMicStream({required bool notifyUi}) async {
+    final hadMic = _micEnabled || _micCapturer != null || _micChannel != null;
+    _micEnabled = false;
+    _micLevel = 0.0;
+    if (notifyUi && mounted) {
+      setState(() {});
+    }
+
+    final sub = _micFrameSub;
+    _micFrameSub = null;
+    final cap = _micCapturer;
+    _micCapturer = null;
+    final ch = _micChannel;
+    _micChannel = null;
+
+    if (sub != null) {
+      unawaited(sub.cancel());
+    }
+    if (cap != null) {
+      await cap.stop();
+    }
+    if (ch != null) {
+      if (!ch.isClosed) {
+        unawaited(ch.close());
+      }
+    } else if (hadMic && _wechatClients.isNotEmpty) {
+      _broadcastCompanionMicPacket(CompanionMicProtocol.encodeStop());
     }
   }
 
@@ -598,9 +753,9 @@ class _LinkScreenViewState extends State<LinkScreenView>
               _videoWidth = nextW;
               _videoHeight = nextH;
             });
-            if (firstFrame && !_textSendFocus.hasFocus) {
+            if (firstFrame) {
               WidgetsBinding.instance.addPostFrameCallback((_) {
-                if (mounted && !_textSendFocus.hasFocus) {
+                if (mounted) {
                   _stageFocus.requestFocus();
                 }
               });
@@ -666,7 +821,7 @@ class _LinkScreenViewState extends State<LinkScreenView>
   }
 
   KeyEventResult _onKeyEvent(FocusNode node, KeyEvent event) {
-    if (!_controlEnabled || _textSendFocus.hasFocus) {
+    if (!_controlEnabled) {
       return KeyEventResult.ignored;
     }
     final isDown = event is KeyDownEvent || event is KeyRepeatEvent;
@@ -1227,14 +1382,13 @@ class _LinkScreenViewState extends State<LinkScreenView>
     _cancelClipboardTimers();
     _noticeTimer?.cancel();
     _wechatHighlightTimer?.cancel();
+    unawaited(_stopMicStream(notifyUi: false));
     unawaited(_stopWeChatBoundsServer());
     _releaseAllHeldKeys();
     _swallowedKeyUps.clear();
     _swallowedWeChatPointers.clear();
     _coalescer?.dispose();
     _stageFocus.dispose();
-    _textSendFocus.dispose();
-    _textSendController.dispose();
     unawaited(_closeChannel());
     final v = _viewer;
     _viewer = null;
@@ -1297,10 +1451,14 @@ class _LinkScreenViewState extends State<LinkScreenView>
                       ),
                     ),
                 ],
-                _ScreenToolChip(
-                  label: !canHostControl
-                      ? '被控端仅观看'
-                      : (_controlEnabled ? '键鼠直控: 开' : '仅观看'),
+                _ScreenIconToggle(
+                  key: const Key('baolink_toggle_control'),
+                  icon: (_controlEnabled && canHostControl)
+                      ? Icons.mouse_rounded
+                      : Icons.visibility_outlined,
+                  tooltip: !canHostControl
+                      ? '被控端仅允许观看'
+                      : (_controlEnabled ? '键鼠直控: 开' : '键鼠直控: 关 (仅观看)'),
                   active: _controlEnabled && canHostControl,
                   onTap: () {
                     setState(() => _controlEnabled = !_controlEnabled);
@@ -1311,9 +1469,13 @@ class _LinkScreenViewState extends State<LinkScreenView>
                     }
                   },
                 ),
-                const SizedBox(width: 6),
-                _ScreenToolChip(
-                  label: _wechatGuardEnabled ? '微信防误触: 开' : '微信防误触: 关',
+                const SizedBox(width: 5),
+                _ScreenIconToggle(
+                  key: const Key('baolink_toggle_wechat_guard'),
+                  icon: _wechatGuardEnabled
+                      ? Icons.verified_user_rounded
+                      : Icons.shield_outlined,
+                  tooltip: _wechatGuardEnabled ? '微信防误触: 开' : '微信防误触: 关',
                   active: _wechatGuardEnabled,
                   onTap: () {
                     setState(() {
@@ -1324,6 +1486,19 @@ class _LinkScreenViewState extends State<LinkScreenView>
                     });
                     if (_controlEnabled) _stageFocus.requestFocus();
                   },
+                ),
+                const SizedBox(width: 5),
+                _ScreenIconToggle(
+                  key: const Key('baolink_toggle_mic'),
+                  icon: _micEnabled
+                      ? Icons.mic_rounded
+                      : Icons.mic_off_rounded,
+                  tooltip: _micEnabled ? '麦克风传入电脑: 开' : '麦克风传入电脑: 关',
+                  active: _micEnabled,
+                  busy: _micStarting,
+                  activeColor: const Color(0xFF10B981),
+                  level: _micLevel,
+                  onTap: _toggleMic,
                 ),
                 if (localYielding) ...[
                   const SizedBox(width: 6),
@@ -1417,60 +1592,6 @@ class _LinkScreenViewState extends State<LinkScreenView>
             color: const Color(0xFF05080F),
             alignment: Alignment.center,
             child: _buildStageBody(activeDisplayId),
-          ),
-        ),
-
-        // Bottom Direct Unicode / IME Text Injection Bar
-        Container(
-          height: 36,
-          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
-          decoration: BoxDecoration(
-            color: AppColors.sidebarSurface,
-            border: Border(top: BorderSide(color: AppColors.border)),
-          ),
-          child: Row(
-            children: [
-              Text(
-                '中文 / 文本直输:',
-                style: TextStyle(color: AppColors.textMuted, fontSize: 11.5),
-              ),
-              const SizedBox(width: 8),
-              Expanded(
-                child: TextField(
-                  controller: _textSendController,
-                  focusNode: _textSendFocus,
-                  style: TextStyle(color: AppColors.textPrimary, fontSize: 12),
-                  decoration: InputDecoration(
-                    hintText: '输入中文或整段文字按回车直接注入远端光标位置…',
-                    hintStyle: TextStyle(
-                      color: AppColors.textFaint,
-                      fontSize: 11.5,
-                    ),
-                    isDense: true,
-                    contentPadding: const EdgeInsets.symmetric(
-                      horizontal: 8,
-                      vertical: 6,
-                    ),
-                    filled: true,
-                    fillColor: AppColors.windowCanvas,
-                    border: OutlineInputBorder(
-                      borderRadius: BorderRadius.circular(5),
-                      borderSide: BorderSide(color: AppColors.border),
-                    ),
-                  ),
-                  onSubmitted: (text) {
-                    if (text.isEmpty) return;
-                    if (_isWeChatForegroundActive) {
-                      _notifyWeChatBlocked('远端前台为微信，已拦截文本注入防踢线');
-                      return;
-                    }
-                    _coalescer?.add(UnicodeTextEvent(text: text));
-                    _textSendController.clear();
-                    _stageFocus.requestFocus();
-                  },
-                ),
-              ),
-            ],
           ),
         ),
       ],
@@ -1713,6 +1834,74 @@ class _LinkScreenViewState extends State<LinkScreenView>
           ),
         );
       },
+    );
+  }
+}
+
+class _ScreenIconToggle extends StatelessWidget {
+  const _ScreenIconToggle({
+    super.key,
+    required this.icon,
+    required this.tooltip,
+    required this.onTap,
+    this.active = false,
+    this.busy = false,
+    this.activeColor = const Color(0xFF38BDF8),
+    this.level = 0.0,
+  });
+
+  final IconData icon;
+  final String tooltip;
+  final VoidCallback onTap;
+  final bool active;
+  final bool busy;
+  final Color activeColor;
+  final double level;
+
+  @override
+  Widget build(BuildContext context) {
+    final boost = active ? (level * 0.22).clamp(0.0, 0.22) : 0.0;
+    return Tooltip(
+      message: tooltip,
+      waitDuration: const Duration(milliseconds: 250),
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: busy ? null : onTap,
+        child: MouseRegion(
+          cursor: busy ? SystemMouseCursors.basic : SystemMouseCursors.click,
+          child: AnimatedContainer(
+            duration: const Duration(milliseconds: 120),
+            width: 28,
+            height: 24,
+            alignment: Alignment.center,
+            decoration: BoxDecoration(
+              color: active
+                  ? activeColor.withValues(alpha: 0.20 + boost)
+                  : AppColors.windowCanvas.withValues(alpha: 0.5),
+              borderRadius: BorderRadius.circular(5),
+              border: Border.all(
+                color: active
+                    ? activeColor.withValues(alpha: 0.62 + boost)
+                    : AppColors.border,
+              ),
+            ),
+            child: busy
+                ? SizedBox(
+                    width: 12,
+                    height: 12,
+                    child: CircularProgressIndicator(
+                      strokeWidth: 1.6,
+                      color: activeColor,
+                    ),
+                  )
+                : Icon(
+                    icon,
+                    size: 14.5,
+                    color: active ? activeColor : AppColors.textMuted,
+                  ),
+          ),
+        ),
+      ),
     );
   }
 }
