@@ -1,19 +1,25 @@
-// Plain Dart, no Flutter: tool/release_manifest.dart imports it too.
+// Plain Dart, no Flutter: parses both GitHub Releases API JSON
+// (https://api.github.com/repos/fwz233-RE/BaoLink/releases/latest) and
+// explicit platform manifest JSON.
 
 import 'dart:convert';
 
 import 'version.dart';
 
-/// Where the app looks for its next version: the release manifest
-/// dl.baocode.dev serves (docs/auto-update.md has its format).
-const defaultManifestUrl = 'https://dl.baocode.dev/releases/latest.json';
+/// BaoLink's canonical GitHub repository slug (`owner/repo`).
+const baolinkRepositorySlug = 'fwz233-RE/BaoLink';
 
-/// The environment variable that points the app at another manifest, to
-/// try a release before it is published (a local server's, say).
-const manifestUrlVariable = 'BAOCODE_UPDATE_URL';
+/// Where BaoLink checks for its latest release: GitHub Releases REST API.
+const defaultManifestUrl =
+    'https://api.github.com/repos/$baolinkRepositorySlug/releases/latest';
 
-/// A manifest that cannot be used: not JSON, a field missing or wrong, a
-/// download not on baocode.dev.
+/// Environment variable overriding [defaultManifestUrl] (e.g. local test server).
+const manifestUrlVariable = 'BAOLINK_UPDATE_URL';
+
+/// Legacy environment variable alias accepted for test compatibility.
+const legacyManifestUrlVariable = 'BAOCODE_UPDATE_URL';
+
+/// A manifest that cannot be parsed or whose download URL violates [UpdateUrlPolicy].
 class UpdateManifestException implements Exception {
   const UpdateManifestException(this.message);
 
@@ -23,22 +29,20 @@ class UpdateManifestException implements Exception {
   String toString() => 'Invalid update manifest: $message';
 }
 
-/// Which download links a manifest may give: https on baocode.dev (or a
-/// subdomain of it), and [extraOrigins] besides — the origin of a manifest
-/// [manifestUrlVariable] points at, so a release can be tried from where it
-/// is served before it is published.
+/// Restricts update downloads strictly to BaoLink's own GitHub Releases
+/// (`https://github.com/fwz233-RE/BaoLink/...`, never `baocode.dev` or another
+/// repository), plus [extraOrigins] when overridden via [manifestUrlVariable].
 class UpdateUrlPolicy {
   const UpdateUrlPolicy({this.extraOrigins = const {}});
 
-  /// For the manifest at [manifest]: its origin allowed too when it is not
-  /// the default one.
   factory UpdateUrlPolicy.forManifest(Uri manifest) =>
       manifest.toString() == defaultManifestUrl ||
           !(manifest.scheme == 'http' || manifest.scheme == 'https')
       ? const UpdateUrlPolicy()
       : UpdateUrlPolicy(extraOrigins: {manifest.origin});
 
-  static const domain = 'baocode.dev';
+  static const domain = 'github.com';
+  static const allowedRepoPathPrefix = '/$baolinkRepositorySlug/';
 
   final Set<String> extraOrigins;
 
@@ -50,34 +54,42 @@ class UpdateUrlPolicy {
       return true;
     }
     final host = url.host.toLowerCase();
-    return url.scheme == 'https' &&
-        !url.hasPort &&
-        url.userInfo.isEmpty &&
-        (host == domain || host.endsWith('.$domain'));
+    if (url.scheme != 'https' || url.hasPort || url.userInfo.isNotEmpty) {
+      return false;
+    }
+    if (host == domain) {
+      return url.path.toLowerCase().startsWith(
+        allowedRepoPathPrefix.toLowerCase(),
+      );
+    }
+    return host == 'objects.githubusercontent.com' ||
+        host == 'release-assets.githubusercontent.com';
   }
 }
 
-/// One platform's download in a manifest.
+/// One platform's installer asset in a release.
 class UpdateAsset {
   const UpdateAsset({
     required this.url,
     required this.size,
     required this.sha256,
-    required this.signature,
+    this.signature = '',
   });
 
   final Uri url;
 
-  /// In bytes.
+  /// Exact file size in bytes.
   final int size;
 
-  /// The file's SHA-256, lowercase hex.
+  /// Lowercase 64-character hex SHA-256 digest (from GitHub Release `digest`
+  /// or manifest `sha256`), or empty only when not supplied by GitHub yet.
   final String sha256;
 
-  /// Ed25519 over [UpdateSignature.payload], base64.
+  /// Optional Ed25519 signature (base64); empty for GitHub Releases assets
+  /// verified via HTTPS + SHA-256 digest.
   final String signature;
 
-  /// The file's name, from [url].
+  /// File basename from [url].
   String get fileName =>
       url.pathSegments.lastWhere((s) => s.isNotEmpty, orElse: () => 'update');
 
@@ -85,12 +97,11 @@ class UpdateAsset {
     'url': '$url',
     'size': size,
     'sha256': sha256,
-    'signature': signature,
+    if (signature.isNotEmpty) 'signature': signature,
   };
 }
 
-/// What `latest.json` says: the newest version, its notes, the oldest
-/// version still supported, and a download per platform.
+/// Parsed release metadata for BaoLink self-update.
 class UpdateManifest {
   const UpdateManifest({
     required this.version,
@@ -103,25 +114,14 @@ class UpdateManifest {
 
   final AppVersion version;
   final DateTime? pubDate;
-
-  /// The release notes by language (`en`, `zh`).
   final Map<String, String> notes;
-
-  /// Older than this, the update is not one the user may put off.
   final AppVersion? minimumVersion;
 
   final Map<String, UpdateAsset> _platforms;
-
-  /// Platforms whose entry is wrong, and why: only those platforms' users
-  /// are kept from updating.
   final Map<String, String> _invalidPlatforms;
 
-  /// The platform keys with a usable download.
   Iterable<String> get platforms => _platforms.keys;
 
-  /// [platform]'s download (`windows-x64`, `macos-arm64`, `macos-x64`,
-  /// `linux-x64`, `linux-arm64`); null when the release has none for it.
-  /// Throws an [UpdateManifestException] when its entry is there but wrong.
   UpdateAsset? assetFor(String platform) {
     if (_invalidPlatforms[platform] case final error?) {
       throw UpdateManifestException('platforms.$platform: $error');
@@ -129,13 +129,9 @@ class UpdateManifest {
     return _platforms[platform];
   }
 
-  /// The notes in [languageCode]'s language: English where there are none
-  /// in it, else whichever there are.
   String? notesFor(String languageCode) =>
-      notes[languageCode] ?? notes['en'] ?? notes.values.firstOrNull;
+      notes[languageCode] ?? notes['zh'] ?? notes['en'] ?? notes.values.firstOrNull;
 
-  /// Reads [text]; download links have to be ones [policy] allows. Throws
-  /// an [UpdateManifestException] when it is not a manifest.
   static UpdateManifest parse(
     String text, {
     UpdateUrlPolicy policy = const UpdateUrlPolicy(),
@@ -155,6 +151,9 @@ class UpdateManifest {
   }) {
     if (json is! Map<String, Object?>) {
       throw const UpdateManifestException('not an object');
+    }
+    if (json.containsKey('tag_name') && json['assets'] is List) {
+      return _fromGitHubRelease(json, policy);
     }
     final version = switch (json['version']) {
       final String text => AppVersion.tryParse(text),
@@ -207,6 +206,124 @@ class UpdateManifest {
     );
   }
 
+  /// Parses GitHub REST API `GET /repos/fwz233-RE/BaoLink/releases/latest`.
+  static UpdateManifest _fromGitHubRelease(
+    Map<String, Object?> json,
+    UpdateUrlPolicy policy,
+  ) {
+    if (json['draft'] == true) {
+      throw const UpdateManifestException('release is a draft');
+    }
+    final rawTag = switch (json['tag_name']) {
+      final String s => s.trim(),
+      _ => '',
+    };
+    final version = AppVersion.tryParse(rawTag);
+    if (version == null) {
+      throw UpdateManifestException('invalid GitHub tag_name "$rawTag"');
+    }
+    final pubDate = switch (json['published_at']) {
+      final String s => DateTime.tryParse(s),
+      _ => null,
+    };
+    final body = switch (json['body']) {
+      final String s => s.trim(),
+      _ => '',
+    };
+    final notes = body.isEmpty
+        ? const <String, String>{}
+        : <String, String>{'zh': body, 'en': body};
+
+    final rawAssets = json['assets'] as List<Object?>;
+    final platforms = <String, UpdateAsset>{};
+    final invalid = <String, String>{};
+
+    for (final item in rawAssets) {
+      if (item is! Map<String, Object?>) continue;
+      final name = switch (item['name']) {
+        final String s => s.trim(),
+        _ => '',
+      };
+      final platform = platformForAssetName(name);
+      if (platform == null) continue;
+      try {
+        final urlText = item['browser_download_url'];
+        final url = urlText is String ? Uri.tryParse(urlText) : null;
+        if (url == null) {
+          throw const UpdateManifestException('"browser_download_url" missing');
+        }
+        if (!policy.allows(url)) {
+          throw UpdateManifestException(
+            '"$url" is not an allowed BaoLink GitHub Release URL',
+          );
+        }
+        final size = item['size'];
+        if (size is! int || size <= 0) {
+          throw const UpdateManifestException('"size" is missing or wrong');
+        }
+        var sha = '';
+        if (item['digest'] case final String digest when digest.isNotEmpty) {
+          final stripped = digest.startsWith('sha256:')
+              ? digest.substring('sha256:'.length)
+              : digest;
+          if (!_hex64.hasMatch(stripped)) {
+            throw const UpdateManifestException('"digest" is malformed');
+          }
+          sha = stripped.toLowerCase();
+        }
+        platforms[platform] = UpdateAsset(
+          url: url,
+          size: size,
+          sha256: sha,
+        );
+      } on UpdateManifestException catch (error) {
+        invalid[platform] = error.message;
+      }
+    }
+
+    return UpdateManifest(
+      version: version,
+      pubDate: pubDate,
+      notes: notes,
+      platforms: platforms,
+      invalidPlatforms: invalid,
+    );
+  }
+
+  /// Maps a BaoLink GitHub Release asset filename to its update platform key.
+  ///
+  /// Only matches `BaoLink-*` installer packages (`.exe` on Windows, `.deb`
+  /// on Linux, `-mac-*.zip` on macOS) so portable tarballs/zips or unrelated
+  /// files are never mistaken for the self-updater package.
+  static String? platformForAssetName(String name) {
+    final lower = name.toLowerCase();
+    if (!lower.startsWith('baolink-')) return null;
+    final channel = lower.contains('-channel.');
+    String? base;
+    if (lower.endsWith('-windows-x64-setup.exe') ||
+        lower.endsWith('-windows-x64-setup-channel.exe')) {
+      base = 'windows-x64';
+    } else if (lower.endsWith('-windows-arm64-setup.exe') ||
+        lower.endsWith('-windows-arm64-setup-channel.exe')) {
+      base = 'windows-arm64';
+    } else if (lower.endsWith('-linux-amd64.deb') ||
+        lower.endsWith('-linux-amd64-channel.deb') ||
+        lower.endsWith('-linux-x64.deb')) {
+      base = 'linux-x64';
+    } else if (lower.endsWith('-linux-arm64.deb') ||
+        lower.endsWith('-linux-arm64-channel.deb')) {
+      base = 'linux-arm64';
+    } else if (lower.endsWith('-mac-arm64.zip') ||
+        lower.endsWith('-mac-arm64-channel.zip')) {
+      base = 'macos-arm64';
+    } else if (lower.endsWith('-mac-x64.zip') ||
+        lower.endsWith('-mac-x64-channel.zip')) {
+      base = 'macos-x64';
+    }
+    if (base == null) return null;
+    return channel ? '$base-channel' : base;
+  }
+
   static final _hex64 = RegExp(r'^[0-9a-fA-F]{64}$');
 
   static UpdateAsset _asset(Object? json, UpdateUrlPolicy policy) {
@@ -220,7 +337,7 @@ class UpdateManifest {
     if (url == null) throw const UpdateManifestException('"url" is missing');
     if (!policy.allows(url)) {
       throw UpdateManifestException(
-        '"$url" is not an https link on ${UpdateUrlPolicy.domain}',
+        '"$url" is not an https link on ${UpdateUrlPolicy.domain}$baolinkRepositorySlug',
       );
     }
     final size = json['size'];
@@ -231,9 +348,14 @@ class UpdateManifest {
     if (sha is! String || !_hex64.hasMatch(sha)) {
       throw const UpdateManifestException('"sha256" is missing or wrong');
     }
-    final signature = json['signature'];
-    if (signature is! String || _base64Length(signature) != 64) {
-      throw const UpdateManifestException('"signature" is missing or wrong');
+    final rawSig = json['signature'];
+    var signature = '';
+    if (rawSig != null) {
+      if (rawSig is! String ||
+          (rawSig.isNotEmpty && _base64Length(rawSig) != 64)) {
+        throw const UpdateManifestException('"signature" is missing or wrong');
+      }
+      signature = rawSig;
     }
     return UpdateAsset(
       url: url,

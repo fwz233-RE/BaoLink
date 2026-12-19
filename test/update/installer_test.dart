@@ -365,7 +365,7 @@ void main() {
       await expectLater(
         installerOf(
           tools(),
-          at: p.join(temp.path, 'build', 'baocode'),
+          at: p.join(temp.path, 'build', 'baolink'),
         ).prepare(zip, _release()),
         throwsA(isA<ManualUpdateRequired>()),
       );

@@ -50,7 +50,7 @@ class AppLocalizationsVi extends AppLocalizations {
 
   @override
   String get languageSettingsDescription =>
-      'Ngôn ngữ dùng trong menu, các chế độ xem và thông báo của BaoCode. Thay đổi có hiệu lực ngay.';
+      'Ngôn ngữ dùng trong menu, các chế độ xem và thông báo của BaoLink. Thay đổi có hiệu lực ngay.';
 
   @override
   String languageSettingsFollowSystemCurrent(String language) {
@@ -5827,9 +5827,9 @@ class AppLocalizationsVi extends AppLocalizations {
       count,
       locale: localeName,
       other:
-          'BaoCode không biết các phím ngữ cảnh $keys: việc liên kết phím này không bao giờ được áp dụng.',
+          'BaoLink không biết các phím ngữ cảnh $keys: việc liên kết phím này không bao giờ được áp dụng.',
       one:
-          'BaoCode không biết khóa ngữ cảnh $keys: việc liên kết phím này không bao giờ được áp dụng.',
+          'BaoLink không biết khóa ngữ cảnh $keys: việc liên kết phím này không bao giờ được áp dụng.',
     );
     return '$_temp0';
   }
@@ -5906,7 +5906,7 @@ class AppLocalizationsVi extends AppLocalizations {
 
   @override
   String kbCannotReadKey(String key) {
-    return 'BaoCode không thể đọc được key “$key”: liên kết phím này không bao giờ được áp dụng.';
+    return 'BaoLink không thể đọc được key “$key”: liên kết phím này không bao giờ được áp dụng.';
   }
 
   @override
@@ -5914,7 +5914,7 @@ class AppLocalizationsVi extends AppLocalizations {
 
   @override
   String get kbNotSupportedHover =>
-      'BaoCode không có lệnh này: keybind được giữ nguyên nhưng không làm gì cả.';
+      'BaoLink không có lệnh này: keybind được giữ nguyên nhưng không làm gì cả.';
 
   @override
   String get kbPressKeys => 'Nhấn tổ hợp phím mong muốn rồi nhấn Enter.';
@@ -5977,27 +5977,27 @@ class AppLocalizationsVi extends AppLocalizations {
   String get dataDirChecking => 'Đang kiểm tra thư mục…';
 
   @override
-  String get dataDirAlreadyHolds => 'Thư mục đã chứa dữ liệu BaoCode';
+  String get dataDirAlreadyHolds => 'Thư mục đã chứa dữ liệu BaoLink';
 
   @override
   String get dataDirMoveBack =>
-      'Di chuyển dữ liệu của BaoCode về thư mục mặc định?';
+      'Di chuyển dữ liệu của BaoLink về thư mục mặc định?';
 
   @override
   String get dataDirMoveHere =>
-      'Di chuyển dữ liệu của BaoCode vào thư mục này?';
+      'Di chuyển dữ liệu của BaoLink vào thư mục này?';
 
   @override
   String get dataDirUseAsIsDetail =>
-      'Sau khi khởi động lại, BaoCode sử dụng dữ liệu ở đó; không có gì được sao chép và thư mục hiện tại sẽ giữ nguyên của bạn.';
+      'Sau khi khởi động lại, BaoLink sử dụng dữ liệu ở đó; không có gì được sao chép và thư mục hiện tại sẽ giữ nguyên của bạn.';
 
   @override
   String get dataDirCopyDetail =>
-      'BaoCode sao chép các cài đặt, tổ hợp phím, máy chủ ngôn ngữ và trạng thái ở đó, đồng thời sử dụng thư mục đó sau khi khởi động lại.';
+      'BaoLink sao chép các cài đặt, tổ hợp phím, máy chủ ngôn ngữ và trạng thái ở đó, đồng thời sử dụng thư mục đó sau khi khởi động lại.';
 
   @override
   String get dataDirOtherFiles =>
-      'Thư mục chứa các tệp khác: chúng ở lại, bên cạnh chính BaoCode.';
+      'Thư mục chứa các tệp khác: chúng ở lại, bên cạnh chính BaoLink.';
 
   @override
   String get dataDirUseItsData => 'Sử dụng dữ liệu của nó';
@@ -6025,18 +6025,18 @@ class AppLocalizationsVi extends AppLocalizations {
 
   @override
   String get dataDirRestartTitle =>
-      'Khởi động lại BaoCode để sử dụng thư mục dữ liệu mới';
+      'Khởi động lại BaoLink để sử dụng thư mục dữ liệu mới';
 
   @override
   String dataDirRestartDetail(String current, String next) {
-    return 'BaoCode tiếp tục sử dụng $current cho đến khi khởi động lại. Lần khởi động tiếp theo sử dụng $next và đề nghị loại bỏ những gì còn sót lại trong lần khởi động cũ.';
+    return 'BaoLink tiếp tục sử dụng $current cho đến khi khởi động lại. Lần khởi động tiếp theo sử dụng $next và đề nghị loại bỏ những gì còn sót lại trong lần khởi động cũ.';
   }
 
   @override
   String get dataDirTheNewFolder => 'thư mục mới';
 
   @override
-  String get quitConfirmMessage => 'Thoát khỏi BaoCode?';
+  String get quitConfirmMessage => 'Thoát khỏi BaoLink?';
 
   @override
   String get quitConfirmDetail =>
@@ -6074,7 +6074,7 @@ class AppLocalizationsVi extends AppLocalizations {
 
   @override
   String get dataDirDescription =>
-      'Nơi BaoCode lưu giữ các cài đặt, tổ hợp phím, máy chủ ngôn ngữ và trạng thái riêng của nó. Các chương trình khác cũng giữ các tệp ở đó (bộ nhớ đệm của chế độ xem web); BaoCode không bao giờ di chuyển hoặc loại bỏ những thứ đó.';
+      'Nơi BaoLink lưu giữ các cài đặt, tổ hợp phím, máy chủ ngôn ngữ và trạng thái riêng của nó. Các chương trình khác cũng giữ các tệp ở đó (bộ nhớ đệm của chế độ xem web); BaoLink không bao giờ di chuyển hoặc loại bỏ những thứ đó.';
 
   @override
   String get dataDirCurrentFolder => 'Thư mục hiện tại';
@@ -6105,14 +6105,14 @@ class AppLocalizationsVi extends AppLocalizations {
 
   @override
   String get dataDirSettingUnreadable =>
-      'Không đọc được cài đặt thư mục dữ liệu của BaoCode';
+      'Không đọc được cài đặt thư mục dữ liệu của BaoLink';
 
   @override
   String get dataDirCannotWrite =>
-      'BaoCode không thể ghi vào thư mục dữ liệu của nó';
+      'BaoLink không thể ghi vào thư mục dữ liệu của nó';
 
   @override
-  String get dataDirUnavailable => 'Thư mục dữ liệu của BaoCode không có sẵn';
+  String get dataDirUnavailable => 'Thư mục dữ liệu của BaoLink không có sẵn';
 
   @override
   String dataDirWhereEnv(String variable) {
@@ -6121,7 +6121,7 @@ class AppLocalizationsVi extends AppLocalizations {
 
   @override
   String dataDirWhereFixPointer(String file) {
-    return 'Sửa hoặc xóa $file và thử lại; BaoCode chỉ thay đổi nó nếu bạn chọn thư mục khác.';
+    return 'Sửa hoặc xóa $file và thử lại; BaoLink chỉ thay đổi nó nếu bạn chọn thư mục khác.';
   }
 
   @override
@@ -6145,11 +6145,11 @@ class AppLocalizationsVi extends AppLocalizations {
 
   @override
   String get dataDirRemoveOldTitle =>
-      'Xóa dữ liệu BaoCode còn sót lại trong thư mục trước đó?';
+      'Xóa dữ liệu BaoLink còn sót lại trong thư mục trước đó?';
 
   @override
   String dataDirRemoveOldDetail(String current, String items) {
-    return 'BaoCode hiện giữ dữ liệu của nó trong $current. Chỉ các mục của chính nó mới bị xóa khỏi thư mục trước đó ($items); thư mục và mọi thứ khác trong đó vẫn ở đó.';
+    return 'BaoLink hiện giữ dữ liệu của nó trong $current. Chỉ các mục của chính nó mới bị xóa khỏi thư mục trước đó ($items); thư mục và mọi thứ khác trong đó vẫn ở đó.';
   }
 
   @override
@@ -6163,7 +6163,7 @@ class AppLocalizationsVi extends AppLocalizations {
 
   @override
   String dataDirRemoveOldInUseDetail(String items) {
-    return 'Các tệp trong $items đang được sử dụng, có thể bởi một chương trình khác. Mọi thứ khác đã bị xóa; BaoCode đề nghị loại bỏ phần còn lại vào lần khởi động tiếp theo.';
+    return 'Các tệp trong $items đang được sử dụng, có thể bởi một chương trình khác. Mọi thứ khác đã bị xóa; BaoLink đề nghị loại bỏ phần còn lại vào lần khởi động tiếp theo.';
   }
 
   @override
@@ -6411,7 +6411,7 @@ class AppLocalizationsVi extends AppLocalizations {
 
   @override
   String get generalSettingsMainWindowDescription =>
-      'BaoCode mở ra những gì: tác nhân hoặc cửa sổ IDE (như Restore Windows nói), không bao giờ cả hai. Theo mặc định, nó ở vị trí nào khi nó thoát lần cuối.';
+      'BaoLink mở ra những gì: tác nhân hoặc cửa sổ IDE (như Restore Windows nói), không bao giờ cả hai. Theo mặc định, nó ở vị trí nào khi nó thoát lần cuối.';
 
   @override
   String generalSettingsMainWindowLabel(String name) {
@@ -7887,7 +7887,7 @@ class AppLocalizationsVi extends AppLocalizations {
 
   @override
   String get updatesSettingsDescription =>
-      'BaoCode kiểm tra phiên bản mới trên baocode.dev.';
+      'BaoLink kiểm tra phiên bản mới trên GitHub Releases (fwz233-RE/BaoLink).';
 
   @override
   String get updateCurrentVersion => 'Phiên bản hiện tại';
@@ -7907,31 +7907,31 @@ class AppLocalizationsVi extends AppLocalizations {
   String get updateChecking => 'Đang kiểm tra cập nhật…';
 
   @override
-  String get updateUpToDate => 'BaoCode đã ở phiên bản mới nhất.';
+  String get updateUpToDate => 'BaoLink đã ở phiên bản mới nhất.';
 
   @override
   String updateAvailable(String version) {
-    return 'Đã có BaoCode $version.';
+    return 'Đã có BaoLink $version.';
   }
 
   @override
   String updateReady(String version) {
-    return 'Đã tải xuống BaoCode $version. Khởi động lại để cập nhật.';
+    return 'Đã tải xuống BaoLink $version. Khởi động lại để cập nhật.';
   }
 
   @override
   String updateDownloading(String version) {
-    return 'Đang tải BaoCode $version…';
+    return 'Đang tải BaoLink $version…';
   }
 
   @override
   String updateDownloadingProgress(String version, int percent) {
-    return 'Đang tải BaoCode $version… $percent%';
+    return 'Đang tải BaoLink $version… $percent%';
   }
 
   @override
   String updateMandatory(String version) {
-    return 'Phiên bản BaoCode này không còn được hỗ trợ. Hãy cập nhật lên $version để tiếp tục sử dụng.';
+    return 'Phiên bản BaoLink này không còn được hỗ trợ. Hãy cập nhật lên $version để tiếp tục sử dụng.';
   }
 
   @override
@@ -7949,7 +7949,7 @@ class AppLocalizationsVi extends AppLocalizations {
 
   @override
   String updateFailed(String error) {
-    return 'Không thể cập nhật BaoCode: $error';
+    return 'Không thể cập nhật BaoLink: $error';
   }
 
   @override
@@ -7962,11 +7962,11 @@ class AppLocalizationsVi extends AppLocalizations {
 
   @override
   String get updateUnsupported =>
-      'Bản dựng BaoCode này không hỗ trợ tự cập nhật.';
+      'Bản dựng BaoLink này không hỗ trợ tự cập nhật.';
 
   @override
   String updateManual(String reason) {
-    return 'Không thể tự cập nhật BaoCode ở đây ($reason). Hãy tải phiên bản mới từ baocode.dev.';
+    return 'Không thể tự cập nhật BaoLink ở đây ($reason). Hãy tải phiên bản mới từ GitHub Releases (fwz233-RE/BaoLink).';
   }
 
   @override
@@ -7974,7 +7974,7 @@ class AppLocalizationsVi extends AppLocalizations {
 
   @override
   String updateUnfinished(String version, String current) {
-    return 'Chưa cài đặt BaoCode $version; phiên bản hiện tại vẫn là $current. Hãy thử lại tại Cài đặt > Cập nhật hoặc tải từ baocode.dev.';
+    return 'Chưa cài đặt BaoLink $version; phiên bản hiện tại vẫn là $current. Hãy thử lại tại Cài đặt > Cập nhật hoặc tải từ GitHub Releases (fwz233-RE/BaoLink).';
   }
 
   @override
@@ -7993,7 +7993,7 @@ class AppLocalizationsVi extends AppLocalizations {
 
   @override
   String get updateModeDescription =>
-      'Thiết lập BaoCode có tự kiểm tra phiên bản mới hay không (update.mode).';
+      'Thiết lập BaoLink có tự kiểm tra phiên bản mới hay không (update.mode).';
 
   @override
   String updateModeLabel(String name) {
@@ -8354,7 +8354,7 @@ class AppLocalizationsVi extends AppLocalizations {
 
   @override
   String get appearanceSettingsReplyImageBrandingDescription =>
-      'Hiện logo BaoCode ở góc dưới bên phải khi sao chép câu trả lời dưới dạng ảnh.';
+      'Hiện logo BaoLink ở góc dưới bên phải khi sao chép câu trả lời dưới dạng ảnh.';
 
   @override
   String chatDateYearMonthDay(int year, String month, int day) {
@@ -8745,7 +8745,7 @@ class AppLocalizationsVi extends AppLocalizations {
   String get updateButton => 'Cập nhật';
 
   @override
-  String get tipsSetupTitle => 'Thiết Lập BaoCode';
+  String get tipsSetupTitle => 'Thiết Lập BaoLink';
 
   @override
   String tipsSetupCount(int done, int total) {
@@ -8779,7 +8779,7 @@ class AppLocalizationsVi extends AppLocalizations {
 
   @override
   String tipsUpdated(String version, String features) {
-    return 'BaoCode đã được cập nhật thành $version. Mới: $features.';
+    return 'BaoLink đã được cập nhật thành $version. Mới: $features.';
   }
 
   @override
@@ -8821,14 +8821,14 @@ class AppLocalizationsVi extends AppLocalizations {
   String get cmdShowSetupGuide => 'Hiển thị hướng dẫn thiết lập';
 
   @override
-  String get cmdStarOnGitHub => 'Sao BaoCode trên GitHub';
+  String get cmdStarOnGitHub => 'Sao BaoLink trên GitHub';
 
   @override
-  String get starPromptMessage => 'Bạn có thích BaoCode không?';
+  String get starPromptMessage => 'Bạn có thích BaoLink không?';
 
   @override
   String get starPromptDetail =>
-      'BaoCode là mã nguồn mở và miễn phí. Nếu điều đó giúp ích cho bạn thì một ngôi sao trên GitHub sẽ giúp người khác tìm thấy nó.';
+      'BaoLink là mã nguồn mở và miễn phí. Nếu điều đó giúp ích cho bạn thì một ngôi sao trên GitHub sẽ giúp người khác tìm thấy nó.';
 
   @override
   String get starPromptStar => 'Sao trên GitHub';
@@ -9024,14 +9024,14 @@ class AppLocalizationsVi extends AppLocalizations {
 
   @override
   String get networkSettingsDescription =>
-      'Làm thế nào BaoCode và Claude Code bắt đầu tiếp cận internet.';
+      'Làm thế nào BaoLink và Claude Code bắt đầu tiếp cận internet.';
 
   @override
   String get networkProxy => 'ủy quyền';
 
   @override
   String get networkProxyDescription =>
-      'Proxy cho BaoCode và Claude Code (http.proxyMode). Proxy hệ thống tuân theo cài đặt của hệ thống, chẳng hạn như proxy hệ thống của Clash. Phiên mới có sự thay đổi; khởi động lại một cái đang chạy cho nó.';
+      'Proxy cho BaoLink và Claude Code (http.proxyMode). Proxy hệ thống tuân theo cài đặt của hệ thống, chẳng hạn như proxy hệ thống của Clash. Phiên mới có sự thay đổi; khởi động lại một cái đang chạy cho nó.';
 
   @override
   String networkProxyLabel(String name) {
@@ -9091,7 +9091,7 @@ class AppLocalizationsVi extends AppLocalizations {
 
   @override
   String get networkProxyStatusAutoConfig =>
-      'Trực tiếp: hệ thống đặt proxy bằng tệp tự động cấu hình (PAC), mà BaoCode không tuân theo. Bật proxy hệ thống của Clash hoặc nhập địa chỉ theo cách thủ công.';
+      'Trực tiếp: hệ thống đặt proxy bằng tệp tự động cấu hình (PAC), mà BaoLink không tuân theo. Bật proxy hệ thống của Clash hoặc nhập địa chỉ theo cách thủ công.';
 
   @override
   String get networkProxyRefresh => 'Phát hiện lại';
@@ -14768,11 +14768,11 @@ class AppLocalizationsVi extends AppLocalizations {
 
   @override
   String get settingsTransferImported =>
-      'Đã nhập khẩu. Một số cài đặt có hiệu lực sau khi BaoCode khởi động lại.';
+      'Đã nhập khẩu. Một số cài đặt có hiệu lực sau khi BaoLink khởi động lại.';
 
   @override
   String get settingsTransferNotAFile =>
-      'Đây không phải là file cài đặt BaoCode được xuất.';
+      'Đây không phải là file cài đặt BaoLink được xuất.';
 
   @override
   String settingsTransferFailed(String error) {

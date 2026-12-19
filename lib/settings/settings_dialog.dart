@@ -60,6 +60,7 @@ enum SettingsCategory {
     SettingsSection.network,
     SettingsSection.language,
     SettingsSection.keyboard,
+    SettingsSection.updates,
     SettingsSection.about,
   ]),
   advanced([SettingsSection.dataDirectory]);

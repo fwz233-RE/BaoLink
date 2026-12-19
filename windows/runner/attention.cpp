@@ -344,7 +344,7 @@ class Attention::SoundPlayer
   static constexpr DWORD kReapIntervalMs = 5000;
   static constexpr ULONGLONG kMinReapAgeMs = 500;
   static constexpr ULONGLONG kMaxSoundLifetimeMs = 60000;
-  static constexpr wchar_t kNotifyWindowClass[] = L"BaoCodeSoundNotify";
+  static constexpr wchar_t kNotifyWindowClass[] = L"BaoLinkSoundNotify";
 
   struct Request {
     std::wstring path;
@@ -891,7 +891,7 @@ void Attention::ShowIcon() {
   data.uCallbackMessage = kTrayMessage;
   data.hIcon = icon;
   const std::wstring tooltip =
-      tray_ && !tray_->tooltip.empty() ? tray_->tooltip : L"BaoCode";
+      tray_ && !tray_->tooltip.empty() ? tray_->tooltip : L"BaoLink";
   wcsncpy_s(data.szTip, tooltip.c_str(), _TRUNCATE);
   bool shown = icon_added_ && ::Shell_NotifyIconW(NIM_MODIFY, &data);
   if (!shown) {

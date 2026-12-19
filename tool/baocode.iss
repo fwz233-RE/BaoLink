@@ -105,6 +105,49 @@ Filename: "{app}\baolink.exe"; Flags: nowait runasoriginaluser; \
   Check: RelaunchRequested
 
 [Code]
+const
+  SYNCHRONIZE = $00100000;
+  WaitPidTimeout = 120000;
+
+function OpenProcess(dwDesiredAccess: DWORD; bInheritHandle: BOOL;
+  dwProcessId: DWORD): THandle;
+  external 'OpenProcess@kernel32.dll stdcall';
+function WaitForSingleObject(hHandle: THandle; dwMilliseconds: DWORD): DWORD;
+  external 'WaitForSingleObject@kernel32.dll stdcall';
+function CloseHandle(hObject: THandle): BOOL;
+  external 'CloseHandle@kernel32.dll stdcall';
+
+procedure WaitForAppToQuit;
+var
+  I, Pid: Integer;
+  Arg: String;
+  App: THandle;
+begin
+  Pid := 0;
+  for I := 1 to ParamCount do
+  begin
+    Arg := ParamStr(I);
+    if CompareText(Copy(Arg, 1, 9), '/WAITPID=') = 0 then
+    begin
+      Pid := StrToIntDef(Copy(Arg, 10, MaxInt), 0);
+      Break;
+    end;
+  end;
+  if Pid <= 0 then
+    Exit;
+  App := OpenProcess(SYNCHRONIZE, False, Pid);
+  if App = 0 then
+    Exit;
+  WaitForSingleObject(App, WaitPidTimeout);
+  CloseHandle(App);
+end;
+
+function InitializeSetup: Boolean;
+begin
+  WaitForAppToQuit;
+  Result := True;
+end;
+
 function RelaunchRequested: Boolean;
 var
   I: Integer;

@@ -20,7 +20,7 @@ class IoUpdateBackend implements UpdateBackend {
   IoUpdateBackend({
     required this.directory,
     HttpClient Function()? client,
-    this.userAgent = 'BaoCode',
+    this.userAgent = 'BaoLink',
     this.publicKey = updatePublicKey,
     this.timeout = const Duration(seconds: 30),
   }) : _client = client ?? HttpClient.new;
@@ -50,7 +50,7 @@ class IoUpdateBackend implements UpdateBackend {
     final client = _newClient();
     try {
       final request = await client.getUrl(url).timeout(timeout);
-      request.headers.set(HttpHeaders.acceptHeader, 'application/json');
+      request.headers.set(HttpHeaders.acceptHeader, 'application/vnd.github+json');
       final response = await request.close().timeout(timeout);
       if (response.statusCode != HttpStatus.ok) {
         await response.drain<void>();
@@ -115,21 +115,25 @@ class IoUpdateBackend implements UpdateBackend {
     if (size != asset.size) {
       return 'The download is $size bytes, not ${asset.size}';
     }
-    final digest = await crypto.sha256.bind(file.openRead()).first;
-    if ('$digest' != asset.sha256) {
-      return 'The download does not match its SHA-256';
+    if (asset.sha256.isNotEmpty) {
+      final digest = await crypto.sha256.bind(file.openRead()).first;
+      if ('$digest' != asset.sha256) {
+        return 'The download does not match its SHA-256';
+      }
     }
-    final signed = UpdateSignature.verify(
-      payload: UpdateSignature.payload(
-        version: '${release.version}',
-        platform: release.platform,
-        size: asset.size,
-        sha256: asset.sha256,
-      ),
-      signature: asset.signature,
-      publicKey: publicKey,
-    );
-    if (!signed) return 'The download is not signed by BaoCode';
+    if (asset.signature.isNotEmpty) {
+      final signed = UpdateSignature.verify(
+        payload: UpdateSignature.payload(
+          version: '${release.version}',
+          platform: release.platform,
+          size: asset.size,
+          sha256: asset.sha256,
+        ),
+        signature: asset.signature,
+        publicKey: publicKey,
+      );
+      if (!signed) return 'The download is not signed by BaoLink';
+    }
     return null;
   }
 

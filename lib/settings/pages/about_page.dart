@@ -15,21 +15,17 @@ import '../../workspace/editor_launcher.dart' show openExternal;
 import '../../workspace/window_header/about_dialog.dart' show aboutIconAsset;
 import 'settings_widgets.dart';
 
-/// Settings → About: what BaoCode is, which build this is, and where it
-/// is made in the open: its repository (a star there helps others find
-/// it), its site, its changelog, and where to tell of a problem; and this
-/// computer's device id, for a relay's list of devices admitted.
+/// Settings → About: BaoLink version, open-source GitHub repository,
+/// release notes, issue tracker, and local Ed25519 device ID.
 class AboutSettingsPage extends StatelessWidget {
   const AboutSettingsPage({super.key, this.host});
 
-  /// The phones' link, whose key is the device id; none, none shown.
   final LinkHost? host;
 
-  static final baolinkRepository = Uri.parse(
-    'https://github.com/fwz233-RE/BaoLink',
+  static final repository = StarPrompt.repository;
+  static final releases = Uri.parse(
+    'https://github.com/fwz233-RE/BaoLink/releases',
   );
-  static final upstreamRepository = StarPrompt.repository;
-  static final website = Uri.parse('https://baocode.dev');
   static final issues = Uri.parse(
     'https://github.com/fwz233-RE/BaoLink/issues',
   );
@@ -40,19 +36,12 @@ class AboutSettingsPage extends StatelessWidget {
   Widget build(BuildContext context) {
     final l10n = context.l10n;
     final zh = Localizations.localeOf(context).languageCode == 'zh';
-    final changelog = Uri.parse(
-      'https://github.com/fwz233-RE/BaoLink/releases',
-    );
-    final repository = baolinkRepository;
     return SettingsPage(
       title: l10n.settingsSectionAbout,
       lead: Padding(
         padding: const EdgeInsets.fromLTRB(8, 18, 8, 0),
         child: Row(
-          // 图标与右侧三行文字整体垂直居中
           children: [
-            // 与标题栏、任务栏同一张应用图标，保留原始配色；
-            // 图片自带约 10% 透明边，放大到 72 才能与右侧文字块相称
             Image.asset(
               aboutIconAsset,
               width: 72,
@@ -94,8 +83,8 @@ class AboutSettingsPage extends StatelessWidget {
                   const SizedBox(height: 4),
                   Text(
                     zh
-                        ? 'BaoCode 跨设备原生远程控制工作台（baocode/link/2）'
-                        : 'Native Remote Desktop Workbench for BaoCode (baocode/link/2)',
+                        ? '跨平台原生远程桌面与 AI Agent 协同工作台'
+                        : 'Native Cross-Platform Remote Desktop & AI Agent Workbench',
                     style: SettingsText.lead,
                   ),
                   const SizedBox(height: 6),
@@ -128,22 +117,14 @@ class AboutSettingsPage extends StatelessWidget {
               ),
             ),
             SettingsRow(
-              label: zh ? '上游项目 (BaoCode)' : 'Upstream (BaoCode)',
-              description:
-                  '${upstreamRepository.host}${upstreamRepository.path}',
-              trailing: IdeButton(
-                label: l10n.aboutOpen,
-                secondary: true,
-                onPressed: () => _open(upstreamRepository),
-              ),
-            ),
-            SettingsRow(
               label: l10n.aboutChangelog,
-              description: l10n.aboutChangelogDetail,
+              description: zh
+                  ? '查看 GitHub Releases 版本发布与更新说明'
+                  : 'View release notes and downloads on GitHub Releases',
               trailing: IdeButton(
                 label: l10n.aboutOpen,
                 secondary: true,
-                onPressed: () => _open(changelog),
+                onPressed: () => _open(releases),
               ),
             ),
             SettingsRow(
@@ -167,8 +148,6 @@ class AboutSettingsPage extends StatelessWidget {
   }
 }
 
-/// This computer's id on the network, copied with a click: what a relay
-/// that admits only the devices listed needs on its list.
 class _DeviceIdRow extends StatefulWidget {
   const _DeviceIdRow({required this.host});
 
@@ -180,19 +159,20 @@ class _DeviceIdRow extends StatefulWidget {
 
 class _DeviceIdRowState extends State<_DeviceIdRow> {
   bool _copied = false;
-  Timer? _copiedTimer;
+  Timer? _timer;
 
   @override
   void dispose() {
-    _copiedTimer?.cancel();
+    _timer?.cancel();
     super.dispose();
   }
 
-  void _copy(String id) {
-    unawaited(Clipboard.setData(ClipboardData(text: id)));
-    _copiedTimer?.cancel();
+  Future<void> _copy(String id) async {
+    await Clipboard.setData(ClipboardData(text: id));
+    if (!mounted) return;
+    _timer?.cancel();
     setState(() => _copied = true);
-    _copiedTimer = Timer(const Duration(seconds: 2), () {
+    _timer = Timer(const Duration(seconds: 2), () {
       if (mounted) setState(() => _copied = false);
     });
   }
@@ -207,17 +187,7 @@ class _DeviceIdRowState extends State<_DeviceIdRow> {
         if (id.isEmpty) return const SizedBox.shrink();
         return SettingsRow(
           label: l10n.aboutDeviceId,
-          below: [
-            Text(
-              id,
-              style: TextStyle(
-                color: AppColors.textMuted,
-                fontSize: 12,
-                fontFamily: AppFonts.mono,
-                fontFamilyFallback: AppFonts.monoFallbacks,
-              ),
-            ),
-          ],
+          description: id,
           trailing: IdeButton(
             label: _copied ? l10n.mobilePairCopied : l10n.aboutCopy,
             icon: _copied ? Codicons.check : Codicons.copy,

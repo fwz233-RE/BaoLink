@@ -264,7 +264,7 @@ void main() {
     expect(visibleSections.first, SettingsSection.mobile);
     expect(visibleSections, isNot(contains(SettingsSection.models)));
     expect(visibleSections, isNot(contains(SettingsSection.ssh)));
-    expect(visibleSections, isNot(contains(SettingsSection.updates)));
+    expect(visibleSections, contains(SettingsSection.updates));
 
     // 9. Verify remote prompt polish delegates over LinkMethods.polishPrompt
     composerPolishAsker = (

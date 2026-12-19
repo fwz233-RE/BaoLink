@@ -49,7 +49,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get languageSettingsDisplayLanguage => '显示语言';
 
   @override
-  String get languageSettingsDescription => 'BaoCode 的菜单、视图和消息所用的语言。更改立即生效。';
+  String get languageSettingsDescription => 'BaoLink 的菜单、视图和消息所用的语言。更改立即生效。';
 
   @override
   String languageSettingsFollowSystemCurrent(String language) {
@@ -1428,7 +1428,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get menuContextPanel => '上下文面板';
 
   @override
-  String get menuAboutBaoCode => '关于 BaoCode';
+  String get menuAboutBaoCode => '关于 BaoLink';
 
   @override
   String get windowShowSidebar => '显示侧边栏';
@@ -3955,7 +3955,7 @@ class AppLocalizationsZh extends AppLocalizations {
       '关闭窗口时隐藏到这里，Agent 继续在后台运行；它的菜单列出等待你回复的 Agent，也从这里退出应用。';
 
   @override
-  String get trayShow => '显示 BaoCode';
+  String get trayShow => '显示 BaoLink';
 
   @override
   String get trayWaiting => '等待你回复';
@@ -3971,7 +3971,7 @@ class AppLocalizationsZh extends AppLocalizations {
   }
 
   @override
-  String get trayQuit => '退出 BaoCode';
+  String get trayQuit => '退出 BaoLink';
 
   @override
   String get attentionNeedsInput => '需要你回复';
@@ -5445,7 +5445,7 @@ class AppLocalizationsZh extends AppLocalizations {
     String _temp0 = intl.Intl.pluralLogic(
       count,
       locale: localeName,
-      other: 'BaoCode 无法识别上下文键 $keys: 此快捷键永远不会生效。',
+      other: 'BaoLink 无法识别上下文键 $keys: 此快捷键永远不会生效。',
     );
     return '$_temp0';
   }
@@ -5522,14 +5522,14 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String kbCannotReadKey(String key) {
-    return 'BaoCode 无法识别按键“$key”: 此快捷键永远不会生效。';
+    return 'BaoLink 无法识别按键“$key”: 此快捷键永远不会生效。';
   }
 
   @override
   String get kbNotSupported => '不支持';
 
   @override
-  String get kbNotSupportedHover => 'BaoCode 没有此命令: 快捷键会保留，但不起作用。';
+  String get kbNotSupportedHover => 'BaoLink 没有此命令: 快捷键会保留，但不起作用。';
 
   @override
   String get kbPressKeys => '先按所需的组合键，再按 Enter 键。';
@@ -5584,24 +5584,23 @@ class AppLocalizationsZh extends AppLocalizations {
   String get dataDirChecking => '正在检查文件夹…';
 
   @override
-  String get dataDirAlreadyHolds => '该文件夹中已有 BaoCode 数据';
+  String get dataDirAlreadyHolds => '该文件夹中已有 BaoLink 数据';
 
   @override
-  String get dataDirMoveBack => '将 BaoCode 的数据移回默认文件夹?';
+  String get dataDirMoveBack => '将 BaoLink 的数据移回默认文件夹?';
 
   @override
-  String get dataDirMoveHere => '将 BaoCode 的数据移到此文件夹?';
+  String get dataDirMoveHere => '将 BaoLink 的数据移到此文件夹?';
 
   @override
   String get dataDirUseAsIsDetail =>
-      '重启后 BaoCode 将直接使用那里的数据；不会复制任何内容，当前文件夹中的数据保持不变。';
+      '重启后 BaoLink 将直接使用那里的数据；不会复制任何内容，当前文件夹中的数据保持不变。';
 
   @override
-  String get dataDirCopyDetail =>
-      'BaoCode 会将其设置、快捷键、语言服务器和状态复制到那里，并在重启后使用该文件夹。';
+  String get dataDirCopyDetail => 'BaoLink 会将其设置、快捷键和状态复制到那里，并在重启后使用该文件夹。';
 
   @override
-  String get dataDirOtherFiles => '该文件夹中还有其他文件: 它们会保留，与 BaoCode 自己的文件并存。';
+  String get dataDirOtherFiles => '该文件夹中还有其他文件: 它们会保留，与 BaoLink 自己的文件并存。';
 
   @override
   String get dataDirUseItsData => '使用其中的数据';
@@ -5628,18 +5627,18 @@ class AppLocalizationsZh extends AppLocalizations {
   }
 
   @override
-  String get dataDirRestartTitle => '重启 BaoCode 以使用新的数据文件夹';
+  String get dataDirRestartTitle => '重启 BaoLink 以使用新的数据文件夹';
 
   @override
   String dataDirRestartDetail(String current, String next) {
-    return 'BaoCode 在重启前会继续使用 $current。下次启动时将使用 $next，并询问是否移除旧文件夹中剩余的内容。';
+    return 'BaoLink 在重启前会继续使用 $current。下次启动时将使用 $next，并询问是否移除旧文件夹中剩余的内容。';
   }
 
   @override
   String get dataDirTheNewFolder => '新文件夹';
 
   @override
-  String get quitConfirmMessage => '要退出 BaoCode 吗？';
+  String get quitConfirmMessage => '要退出 BaoLink 吗？';
 
   @override
   String get quitConfirmDetail => '正在运行的 Agent 和终端会一并停止。';
@@ -5676,7 +5675,7 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get dataDirDescription =>
-      'BaoCode 存放你的设置、快捷键、语言服务器及其自身状态的位置。其他程序也会在此存放文件(如网页视图的缓存)；BaoCode 从不移动或删除这些文件。';
+      'BaoLink 存放你的设置、快捷键、配对凭据及其自身状态的位置。其他程序在此存放的文件不会被移动或删除。';
 
   @override
   String get dataDirCurrentFolder => '当前文件夹';
@@ -5706,13 +5705,13 @@ class AppLocalizationsZh extends AppLocalizations {
   }
 
   @override
-  String get dataDirSettingUnreadable => '无法读取 BaoCode 的数据文件夹设置';
+  String get dataDirSettingUnreadable => '无法读取 BaoLink 的数据文件夹设置';
 
   @override
-  String get dataDirCannotWrite => 'BaoCode 无法写入其数据文件夹';
+  String get dataDirCannotWrite => 'BaoLink 无法写入其数据文件夹';
 
   @override
-  String get dataDirUnavailable => 'BaoCode 的数据文件夹不可用';
+  String get dataDirUnavailable => 'BaoLink 的数据文件夹不可用';
 
   @override
   String dataDirWhereEnv(String variable) {
@@ -5721,7 +5720,7 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String dataDirWhereFixPointer(String file) {
-    return '请修复或删除 $file 后重试；只有在你选择其他文件夹时 BaoCode 才会更改它。';
+    return '请修复或删除 $file 后重试；只有在你选择其他文件夹时 BaoLink 才会更改它。';
   }
 
   @override
@@ -5744,11 +5743,11 @@ class AppLocalizationsZh extends AppLocalizations {
   String get dataDirChooseAnother => '选择其他文件夹…';
 
   @override
-  String get dataDirRemoveOldTitle => '是否移除 BaoCode 留在之前文件夹中的数据?';
+  String get dataDirRemoveOldTitle => '是否移除 BaoLink 留在之前文件夹中的数据?';
 
   @override
   String dataDirRemoveOldDetail(String current, String items) {
-    return 'BaoCode 现在将数据存放在 $current。只会从之前的文件夹中移除它自己的项目($items)；该文件夹及其中的其他内容都会保留。';
+    return 'BaoLink 现在将数据存放在 $current。只会从之前的文件夹中移除它自己的项目($items)；该文件夹及其中的其他内容都会保留。';
   }
 
   @override
@@ -5762,7 +5761,7 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String dataDirRemoveOldInUseDetail(String items) {
-    return '$items 中有文件正在使用(可能被其他程序占用)。其余内容均已移除；BaoCode 下次启动时会再次询问是否移除剩下的部分。';
+    return '$items 中有文件正在使用(可能被其他程序占用)。其余内容均已移除；BaoLink 下次启动时会再次询问是否移除剩下的部分。';
   }
 
   @override
@@ -5988,7 +5987,7 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get generalSettingsMainWindowDescription =>
-      'BaoCode 启动时打开 Agent 还是 IDE 窗口（IDE 窗口按“恢复窗口”恢复），二者不会同时出现。默认是上次退出时所在的那个。';
+      'BaoLink 启动时打开会话视图还是 IDE 窗口（IDE 窗口按“恢复窗口”恢复）。默认是上次退出时所在的那个。';
 
   @override
   String generalSettingsMainWindowLabel(String name) {
@@ -7400,7 +7399,8 @@ class AppLocalizationsZh extends AppLocalizations {
   String get updatesSettingsTitle => '更新';
 
   @override
-  String get updatesSettingsDescription => 'BaoCode 会在 baocode.dev 上检查新版本。';
+  String get updatesSettingsDescription =>
+      'BaoLink 会通过 GitHub Releases (fwz233-RE/BaoLink) 检查并下载新版本。';
 
   @override
   String get updateCurrentVersion => '当前版本';
@@ -7420,31 +7420,31 @@ class AppLocalizationsZh extends AppLocalizations {
   String get updateChecking => '正在检查更新…';
 
   @override
-  String get updateUpToDate => 'BaoCode 已是最新版本。';
+  String get updateUpToDate => 'BaoLink 已是最新版本。';
 
   @override
   String updateAvailable(String version) {
-    return 'BaoCode $version 已发布。';
+    return 'BaoLink $version 已发布。';
   }
 
   @override
   String updateReady(String version) {
-    return 'BaoCode $version 已下载，重启即可完成更新。';
+    return 'BaoLink $version 已下载，重启即可完成更新。';
   }
 
   @override
   String updateDownloading(String version) {
-    return '正在下载 BaoCode $version…';
+    return '正在下载 BaoLink $version…';
   }
 
   @override
   String updateDownloadingProgress(String version, int percent) {
-    return '正在下载 BaoCode $version… $percent%';
+    return '正在下载 BaoLink $version… $percent%';
   }
 
   @override
   String updateMandatory(String version) {
-    return '当前版本的 BaoCode 已停止支持，请更新到 $version。';
+    return '当前版本的 BaoLink 已停止支持，请更新到 $version。';
   }
 
   @override
@@ -7461,7 +7461,7 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String updateFailed(String error) {
-    return 'BaoCode 更新失败：$error';
+    return 'BaoLink 更新失败：$error';
   }
 
   @override
@@ -7473,11 +7473,12 @@ class AppLocalizationsZh extends AppLocalizations {
   String get updateDisabled => '更新已关闭（update.mode 为 \"none\"）。';
 
   @override
-  String get updateUnsupported => '此版本的 BaoCode 不支持自动更新。';
+  String get updateUnsupported =>
+      '此版本的 BaoLink 不支持应用内自动覆盖，请前往 GitHub Releases 下载更新。';
 
   @override
   String updateManual(String reason) {
-    return 'BaoCode 无法在当前位置自动更新（$reason），请从 baocode.dev 下载新版本。';
+    return 'BaoLink 无法在当前位置自动更新（$reason），请前往 GitHub Releases 下载新版本。';
   }
 
   @override
@@ -7485,7 +7486,7 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String updateUnfinished(String version, String current) {
-    return 'BaoCode $version 没有装上，当前仍是 $current。可以在“设置 → 更新”里重试，或者从 baocode.dev 下载安装。';
+    return 'BaoLink $version 没有装上，当前仍是 $current。可以在“设置 → 更新”里重试，或前往 GitHub Releases 下载安装。';
   }
 
   @override
@@ -7503,7 +7504,8 @@ class AppLocalizationsZh extends AppLocalizations {
   String get updateMode => '更新方式';
 
   @override
-  String get updateModeDescription => 'BaoCode 是否自动检查新版本（设置项 update.mode）。';
+  String get updateModeDescription =>
+      'BaoLink 是否自动从 GitHub Releases 检查新版本（设置项 update.mode）。';
 
   @override
   String updateModeLabel(String name) {
@@ -7843,7 +7845,7 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get appearanceSettingsReplyImageBrandingDescription =>
-      '将回复复制为图片时，在右下角显示 BaoCode 品牌标识。';
+      '将回复复制为图片时，在右下角显示 BaoLink 品牌标识。';
 
   @override
   String chatDateYearMonthDay(int year, String month, int day) {
@@ -8208,7 +8210,7 @@ class AppLocalizationsZh extends AppLocalizations {
   String get updateButton => '更新';
 
   @override
-  String get tipsSetupTitle => '设置 BaoCode';
+  String get tipsSetupTitle => '设置 BaoLink';
 
   @override
   String tipsSetupCount(int done, int total) {
@@ -8242,7 +8244,7 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String tipsUpdated(String version, String features) {
-    return 'BaoCode 已更新到 $version。新功能：$features。';
+    return 'BaoLink 已更新到 $version。新功能：$features。';
   }
 
   @override
@@ -8281,14 +8283,14 @@ class AppLocalizationsZh extends AppLocalizations {
   String get cmdShowSetupGuide => '显示设置向导';
 
   @override
-  String get cmdStarOnGitHub => '在 GitHub 上为 BaoCode 点 Star';
+  String get cmdStarOnGitHub => '在 GitHub 上为 BaoLink 点 Star';
 
   @override
-  String get starPromptMessage => 'BaoCode 用得还顺手吗？';
+  String get starPromptMessage => 'BaoLink 用得还顺手吗？';
 
   @override
   String get starPromptDetail =>
-      'BaoCode 免费开源。如果它对你有帮助，欢迎在 GitHub 上点个 Star，让更多人发现它。';
+      'BaoLink 免费开源（GPL-3.0）。如果它对你有帮助，欢迎在 GitHub 上点个 Star，让更多人发现它。';
 
   @override
   String get starPromptStar => '去 GitHub 点 Star';
@@ -8460,14 +8462,14 @@ class AppLocalizationsZh extends AppLocalizations {
   String get networkSettingsTitle => '网络';
 
   @override
-  String get networkSettingsDescription => 'BaoCode 及其启动的 Claude Code 如何访问网络。';
+  String get networkSettingsDescription => 'BaoLink 如何访问网络与 GitHub 更新服务。';
 
   @override
   String get networkProxy => '代理';
 
   @override
   String get networkProxyDescription =>
-      'BaoCode 和 Claude Code 使用的代理（http.proxyMode）。跟随系统代理：使用系统设置里的代理，例如 Clash 开启的系统代理。更改对新会话生效，正在运行的会话需重新开始。';
+      'BaoLink 使用的代理（http.proxyMode）。跟随系统代理：使用系统设置里的代理，例如 Clash 开启的系统代理。';
 
   @override
   String networkProxyLabel(String name) {
@@ -8527,7 +8529,7 @@ class AppLocalizationsZh extends AppLocalizations {
 
   @override
   String get networkProxyStatusAutoConfig =>
-      '直连：系统使用自动代理配置（PAC），BaoCode 暂不支持。请在 Clash 中开启系统代理，或手动填写代理地址。';
+      '直连：系统使用自动代理配置（PAC），BaoLink 暂不支持。请在代理软件中开启系统代理，或手动填写代理地址。';
 
   @override
   String get networkProxyRefresh => '重新检测';
@@ -13877,10 +13879,10 @@ class AppLocalizationsZh extends AppLocalizations {
       '文件里的设置、快捷键和上游会替换现有的；文件里没有的设置保持不变。';
 
   @override
-  String get settingsTransferImported => '已导入。部分设置要重启 BaoCode 后生效。';
+  String get settingsTransferImported => '已导入。部分设置要重启 BaoLink 后生效。';
 
   @override
-  String get settingsTransferNotAFile => '这不是 BaoCode 导出的设置文件。';
+  String get settingsTransferNotAFile => '这不是 BaoLink 导出的设置文件。';
 
   @override
   String settingsTransferFailed(String error) {

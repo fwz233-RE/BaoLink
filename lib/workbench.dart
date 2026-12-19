@@ -3749,10 +3749,8 @@ class _WorkbenchState extends State<Workbench> implements WindowDelegate {
       onOpenSettings: LinkClientController.current != null
           ? null
           : () => unawaited(openSettings()),
-      updates: LinkClientController.current != null
-          ? null
-          : widget.settings?.updates?.service,
-      onUpdate: LinkClientController.current != null ? null : _restartToUpdate,
+      updates: widget.settings?.updates?.service,
+      onUpdate: _restartToUpdate,
       setup: LinkClientController.current != null
           ? null
           : switch (_tips) {

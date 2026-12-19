@@ -32,12 +32,14 @@ void main() {
     await tester.pump();
   }
 
-  testWidgets('says what BaoCode is, which build, and where it is made', (
+  testWidgets('says what BaoLink is, which build, and points strictly to fwz233-RE/BaoLink', (
     tester,
   ) async {
     await show(tester, const Locale('zh'));
     expect(find.text('关于'), findsOneWidget);
-    expect(find.text('BaoCode'), findsOneWidget);
+    expect(find.text('BaoLink'), findsOneWidget);
+    expect(find.text('BaoCode'), findsNothing);
+    expect(find.text('baocode.dev'), findsNothing);
     expect(
       find.text(
         '版本 ${currentAppVersion.marketing}（${currentAppVersion.build}）',
@@ -45,20 +47,16 @@ void main() {
       findsOneWidget,
     );
     expect(
-      find.text('github.com/baocode-dev/baocode · 免费开源，GPL-3.0 许可证'),
+      find.text('github.com/fwz233-RE/BaoLink · 免费开源，GPL-3.0 许可证'),
       findsOneWidget,
     );
     expect(find.text('去 GitHub 点 Star'), findsOneWidget);
-    expect(find.text('baocode.dev'), findsOneWidget);
     expect(find.text('更新日志'), findsOneWidget);
     expect(find.text('反馈问题'), findsOneWidget);
-    expect(find.text('设备 ID'), findsNothing);
     expect(tester.takeException(), isNull);
   });
 
-  testWidgets('this computer\'s device id, copied for a relay\'s list', (
-    tester,
-  ) async {
+  testWidgets('device id row copies cleanly', (tester) async {
     tester.view.physicalSize = const Size(900, 1200);
     tester.view.devicePixelRatio = 1;
     addTearDown(tester.view.reset);
@@ -96,10 +94,18 @@ void main() {
     expect(find.text('复制'), findsOneWidget);
   });
 
-  test('its links', () {
+  test('its links point strictly to fwz233-RE/BaoLink', () {
+    expect(
+      AboutSettingsPage.repository,
+      Uri.parse('https://github.com/fwz233-RE/BaoLink'),
+    );
+    expect(
+      AboutSettingsPage.releases,
+      Uri.parse('https://github.com/fwz233-RE/BaoLink/releases'),
+    );
     expect(
       AboutSettingsPage.issues,
-      Uri.parse('https://github.com/baocode-dev/baocode/issues'),
+      Uri.parse('https://github.com/fwz233-RE/BaoLink/issues'),
     );
   });
 }

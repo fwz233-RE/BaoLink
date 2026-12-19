@@ -1,10 +1,11 @@
 import 'dart:async';
 import 'dart:convert' show jsonEncode;
-import 'dart:ui' show AppExitResponse;
+import 'dart:ui' show AppExitResponse, AppExitType;
 
 import 'package:flutter/foundation.dart'
     show kIsWeb, visibleForTesting;
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart' show ServicesBinding;
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:path/path.dart' as p;
 import 'package:bao_editor/textmate/textmate_syntax.dart';
@@ -39,7 +40,6 @@ import 'diagnostics/exit_watch.dart';
 import 'diagnostics/frame_watch.dart';
 import 'diagnostics/hang_watch.dart';
 import 'diagnostics/key_watch.dart';
-import 'diagnostics/diagnostics_upload.dart';
 import 'extensions/theme_extensions.dart';
 import 'ide/editor_minimap_setting.dart';
 import 'ide/editor_word_wrap.dart';
@@ -143,6 +143,12 @@ import 'theme/ui_zoom.dart';
 import 'theme/window_blur.dart';
 import 'theme/workbench_theme.dart';
 import 'theme/theme_transition.dart';
+import 'update/update_controller.dart';
+import 'update/update_platform.dart';
+import 'update/update_service.dart';
+import 'update/update_settings.dart';
+import 'update/update_store.dart';
+import 'update/version.dart';
 import 'usage/usage_ledger.dart';
 import 'usage/usage_prices.dart';
 import 'usage/usage_storage.dart';
@@ -429,8 +435,8 @@ Future<void> main(List<String> arguments) async {
       catalog: catalog,
       sync: sync,
       installs: VsCodeInstalls.current(),
-      updates: null,
-      diagnostics: DiagnosticsUploader.platform(),
+      updates: _startUpdates(files),
+      diagnostics: null,
       workspace: workspace,
       claudeStatus: localClaudeStatus,
       link: link,
@@ -797,6 +803,32 @@ void _openChannelGate(SettingsFiles files) {
       send: sendToAccountSite,
       listModels: listUpstreamModels,
     ),
+  );
+}
+
+UpdateController? _startUpdates(SettingsFiles files) {
+  final platform = platformUpdates(
+    updatesDirectory: DataDirectory.current.updatesDir,
+  );
+  if (platform == null) return null;
+  final service = UpdateService(
+    current: currentAppVersion,
+    platform: platform.platform,
+    manifestUrl: platform.manifestUrl,
+    backend: platform.backend,
+    installer: platform.installer,
+    mode: () => UpdateMode.parse(files.settings[UpdateMode.settingKey]),
+    settingsChanges: files.settings,
+    store: GlobalUpdateStore(files.storage),
+  )..start();
+  return UpdateController(
+    service: service,
+    quit: () async {
+      if (AppPlatform.isWindows) return ChannelAttentionHost.instance.quit();
+      await ServicesBinding.instance.exitApplication(AppExitType.cancelable);
+    },
+    openUrl: (url) => openExternal('$url'),
+    openFile: openExternal,
   );
 }
 

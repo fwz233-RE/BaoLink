@@ -181,7 +181,7 @@ abstract class AppLocalizations {
   /// No description provided for @languageSettingsDescription.
   ///
   /// In en, this message translates to:
-  /// **'The language of BaoCode\'s menus, views and messages. Changes apply at once.'**
+  /// **'The language of BaoLink\'s menus, views and messages. Changes apply at once.'**
   String get languageSettingsDescription;
 
   /// Follow System, with the language the system's resolves to, named in its own language.
@@ -2881,7 +2881,7 @@ abstract class AppLocalizations {
   /// No description provided for @menuAboutBaoCode.
   ///
   /// In en, this message translates to:
-  /// **'About BaoCode'**
+  /// **'About BaoLink'**
   String get menuAboutBaoCode;
 
   /// Tooltip.
@@ -6943,7 +6943,7 @@ abstract class AppLocalizations {
   /// No description provided for @trayShow.
   ///
   /// In en, this message translates to:
-  /// **'Show BaoCode'**
+  /// **'Show BaoLink'**
   String get trayShow;
 
   /// Tray menu header over the agents waiting on the user.
@@ -6967,7 +6967,7 @@ abstract class AppLocalizations {
   /// No description provided for @trayQuit.
   ///
   /// In en, this message translates to:
-  /// **'Quit BaoCode'**
+  /// **'Quit BaoLink'**
   String get trayQuit;
 
   /// Notification: the agent waits on the user.
@@ -9380,7 +9380,7 @@ abstract class AppLocalizations {
   /// No description provided for @kbUnknownContextKeys.
   ///
   /// In en, this message translates to:
-  /// **'{count, plural, =1{BaoCode does not know the context key {keys}: this keybinding never applies.} other{BaoCode does not know the context keys {keys}: this keybinding never applies.}}'**
+  /// **'{count, plural, =1{BaoLink does not know the context key {keys}: this keybinding never applies.} other{BaoLink does not know the context keys {keys}: this keybinding never applies.}}'**
   String kbUnknownContextKeys(int count, String keys);
 
   /// No description provided for @kbChangeFailed.
@@ -9518,7 +9518,7 @@ abstract class AppLocalizations {
   /// No description provided for @kbCannotReadKey.
   ///
   /// In en, this message translates to:
-  /// **'BaoCode cannot read the key “{key}”: this keybinding never applies.'**
+  /// **'BaoLink cannot read the key “{key}”: this keybinding never applies.'**
   String kbCannotReadKey(String key);
 
   /// No description provided for @kbNotSupported.
@@ -9530,7 +9530,7 @@ abstract class AppLocalizations {
   /// No description provided for @kbNotSupportedHover.
   ///
   /// In en, this message translates to:
-  /// **'BaoCode does not have this command: the keybinding is kept, but does nothing.'**
+  /// **'BaoLink does not have this command: the keybinding is kept, but does nothing.'**
   String get kbNotSupportedHover;
 
   /// No description provided for @kbPressKeys.
@@ -9620,37 +9620,37 @@ abstract class AppLocalizations {
   /// No description provided for @dataDirAlreadyHolds.
   ///
   /// In en, this message translates to:
-  /// **'The folder already holds BaoCode data'**
+  /// **'The folder already holds BaoLink data'**
   String get dataDirAlreadyHolds;
 
   /// No description provided for @dataDirMoveBack.
   ///
   /// In en, this message translates to:
-  /// **'Move BaoCode\'s data back to the default folder?'**
+  /// **'Move BaoLink\'s data back to the default folder?'**
   String get dataDirMoveBack;
 
   /// No description provided for @dataDirMoveHere.
   ///
   /// In en, this message translates to:
-  /// **'Move BaoCode\'s data to this folder?'**
+  /// **'Move BaoLink\'s data to this folder?'**
   String get dataDirMoveHere;
 
   /// No description provided for @dataDirUseAsIsDetail.
   ///
   /// In en, this message translates to:
-  /// **'After a restart BaoCode uses the data there as it is; nothing is copied, and the current folder keeps yours.'**
+  /// **'After a restart BaoLink uses the data there as it is; nothing is copied, and the current folder keeps yours.'**
   String get dataDirUseAsIsDetail;
 
   /// No description provided for @dataDirCopyDetail.
   ///
   /// In en, this message translates to:
-  /// **'BaoCode copies its settings, keybindings, language servers and state there, and uses that folder after a restart.'**
+  /// **'BaoLink copies its settings, keybindings and state there, and uses that folder after a restart.'**
   String get dataDirCopyDetail;
 
   /// No description provided for @dataDirOtherFiles.
   ///
   /// In en, this message translates to:
-  /// **'The folder holds other files: they stay, beside BaoCode\'s own.'**
+  /// **'The folder holds other files: they stay, beside BaoLink\'s own.'**
   String get dataDirOtherFiles;
 
   /// No description provided for @dataDirUseItsData.
@@ -9692,13 +9692,13 @@ abstract class AppLocalizations {
   /// No description provided for @dataDirRestartTitle.
   ///
   /// In en, this message translates to:
-  /// **'Restart BaoCode to use the new data folder'**
+  /// **'Restart BaoLink to use the new data folder'**
   String get dataDirRestartTitle;
 
   /// No description provided for @dataDirRestartDetail.
   ///
   /// In en, this message translates to:
-  /// **'BaoCode keeps using {current} until it restarts. The next start uses {next}, and offers to remove what is left in the old one.'**
+  /// **'BaoLink keeps using {current} until it restarts. The next start uses {next}, and offers to remove what is left in the old one.'**
   String dataDirRestartDetail(String current, String next);
 
   /// No description provided for @dataDirTheNewFolder.
@@ -9710,7 +9710,7 @@ abstract class AppLocalizations {
   /// No description provided for @quitConfirmMessage.
   ///
   /// In en, this message translates to:
-  /// **'Quit BaoCode?'**
+  /// **'Quit BaoLink?'**
   String get quitConfirmMessage;
 
   /// No description provided for @quitConfirmDetail.
@@ -9770,7 +9770,7 @@ abstract class AppLocalizations {
   /// No description provided for @dataDirDescription.
   ///
   /// In en, this message translates to:
-  /// **'Where BaoCode keeps your settings, keybindings, language servers and its own state. Other programs keep files there too (the web view\'s caches); BaoCode never moves or removes those.'**
+  /// **'Where BaoLink keeps your settings, keybindings, pairing credentials and state. Other files there are never moved or removed.'**
   String get dataDirDescription;
 
   /// No description provided for @dataDirCurrentFolder.
@@ -9818,19 +9818,19 @@ abstract class AppLocalizations {
   /// No description provided for @dataDirSettingUnreadable.
   ///
   /// In en, this message translates to:
-  /// **'BaoCode\'s data folder setting cannot be read'**
+  /// **'BaoLink\'s data folder setting cannot be read'**
   String get dataDirSettingUnreadable;
 
   /// No description provided for @dataDirCannotWrite.
   ///
   /// In en, this message translates to:
-  /// **'BaoCode cannot write to its data folder'**
+  /// **'BaoLink cannot write to its data folder'**
   String get dataDirCannotWrite;
 
   /// No description provided for @dataDirUnavailable.
   ///
   /// In en, this message translates to:
-  /// **'BaoCode\'s data folder is not available'**
+  /// **'BaoLink\'s data folder is not available'**
   String get dataDirUnavailable;
 
   /// No description provided for @dataDirWhereEnv.
@@ -9842,7 +9842,7 @@ abstract class AppLocalizations {
   /// No description provided for @dataDirWhereFixPointer.
   ///
   /// In en, this message translates to:
-  /// **'Fix or delete {file} and try again; BaoCode changes it only if you choose another folder.'**
+  /// **'Fix or delete {file} and try again; BaoLink changes it only if you choose another folder.'**
   String dataDirWhereFixPointer(String file);
 
   /// No description provided for @dataDirWherePointer.
@@ -9878,13 +9878,13 @@ abstract class AppLocalizations {
   /// No description provided for @dataDirRemoveOldTitle.
   ///
   /// In en, this message translates to:
-  /// **'Remove the data BaoCode left in its previous folder?'**
+  /// **'Remove the data BaoLink left in its previous folder?'**
   String get dataDirRemoveOldTitle;
 
   /// No description provided for @dataDirRemoveOldDetail.
   ///
   /// In en, this message translates to:
-  /// **'BaoCode now keeps its data in {current}. Only its own items are removed from the previous folder ({items}); the folder and everything else in it stay.'**
+  /// **'BaoLink now keeps its data in {current}. Only its own items are removed from the previous folder ({items}); the folder and everything else in it stay.'**
   String dataDirRemoveOldDetail(String current, String items);
 
   /// No description provided for @dataDirRemove.
@@ -9908,7 +9908,7 @@ abstract class AppLocalizations {
   /// No description provided for @dataDirRemoveOldInUseDetail.
   ///
   /// In en, this message translates to:
-  /// **'Files in {items} are in use, perhaps by another program. Everything else was removed; BaoCode offers to remove the rest the next time it starts.'**
+  /// **'Files in {items} are in use, perhaps by another program. Everything else was removed; BaoLink offers to remove the rest the next time it starts.'**
   String dataDirRemoveOldInUseDetail(String items);
 
   /// No description provided for @impTitle.
@@ -10268,7 +10268,7 @@ abstract class AppLocalizations {
   /// No description provided for @generalSettingsMainWindowDescription.
   ///
   /// In en, this message translates to:
-  /// **'What BaoCode opens to: the agents, or the IDE windows (as Restore Windows says), never both. By default, wherever it was left when it last quit.'**
+  /// **'What BaoLink opens to: the session view, or the IDE windows. By default, wherever it was left when it last quit.'**
   String get generalSettingsMainWindowDescription;
 
   /// No description provided for @generalSettingsMainWindowLabel.
@@ -12734,7 +12734,7 @@ abstract class AppLocalizations {
   /// No description provided for @updatesSettingsDescription.
   ///
   /// In en, this message translates to:
-  /// **'BaoCode looks for new versions on baocode.dev.'**
+  /// **'BaoLink checks for new versions on GitHub Releases (fwz233-RE/BaoLink).'**
   String get updatesSettingsDescription;
 
   /// No description provided for @updateCurrentVersion.
@@ -12770,37 +12770,37 @@ abstract class AppLocalizations {
   /// No description provided for @updateUpToDate.
   ///
   /// In en, this message translates to:
-  /// **'BaoCode is up to date.'**
+  /// **'BaoLink is up to date.'**
   String get updateUpToDate;
 
   /// No description provided for @updateAvailable.
   ///
   /// In en, this message translates to:
-  /// **'BaoCode {version} is available.'**
+  /// **'BaoLink {version} is available.'**
   String updateAvailable(String version);
 
   /// No description provided for @updateReady.
   ///
   /// In en, this message translates to:
-  /// **'BaoCode {version} has been downloaded. Restart to update.'**
+  /// **'BaoLink {version} has been downloaded. Restart to update.'**
   String updateReady(String version);
 
   /// No description provided for @updateDownloading.
   ///
   /// In en, this message translates to:
-  /// **'Downloading BaoCode {version}…'**
+  /// **'Downloading BaoLink {version}…'**
   String updateDownloading(String version);
 
   /// No description provided for @updateDownloadingProgress.
   ///
   /// In en, this message translates to:
-  /// **'Downloading BaoCode {version}… {percent}%'**
+  /// **'Downloading BaoLink {version}… {percent}%'**
   String updateDownloadingProgress(String version, int percent);
 
   /// No description provided for @updateMandatory.
   ///
   /// In en, this message translates to:
-  /// **'This version of BaoCode is no longer supported. Update to {version} to keep using it.'**
+  /// **'This version of BaoLink is no longer supported. Update to {version} to keep using it.'**
   String updateMandatory(String version);
 
   /// No description provided for @updateRestartNow.
@@ -12830,7 +12830,7 @@ abstract class AppLocalizations {
   /// No description provided for @updateFailed.
   ///
   /// In en, this message translates to:
-  /// **'Couldn\'t update BaoCode: {error}'**
+  /// **'Couldn\'t update BaoLink: {error}'**
   String updateFailed(String error);
 
   /// No description provided for @updateCheckFailed.
@@ -12848,13 +12848,13 @@ abstract class AppLocalizations {
   /// No description provided for @updateUnsupported.
   ///
   /// In en, this message translates to:
-  /// **'This build of BaoCode doesn\'t update itself.'**
+  /// **'This build of BaoLink doesn\'t update itself.'**
   String get updateUnsupported;
 
   /// No description provided for @updateManual.
   ///
   /// In en, this message translates to:
-  /// **'BaoCode can\'t update itself here ({reason}). Download the new version from baocode.dev.'**
+  /// **'BaoLink can\'t update itself here ({reason}). Download the new version from GitHub Releases.'**
   String updateManual(String reason);
 
   /// No description provided for @updateOpenDownloadPage.
@@ -12866,7 +12866,7 @@ abstract class AppLocalizations {
   /// No description provided for @updateUnfinished.
   ///
   /// In en, this message translates to:
-  /// **'BaoCode {version} wasn\'t installed: this is still {current}. Try again from Settings > Updates, or download it from baocode.dev.'**
+  /// **'BaoLink {version} wasn\'t installed: this is still {current}. Try again from Settings > Updates, or download it from GitHub Releases.'**
   String updateUnfinished(String version, String current);
 
   /// No description provided for @updateShowLog.
@@ -12896,7 +12896,7 @@ abstract class AppLocalizations {
   /// No description provided for @updateModeDescription.
   ///
   /// In en, this message translates to:
-  /// **'Whether BaoCode looks for new versions by itself (update.mode).'**
+  /// **'Whether BaoLink checks GitHub Releases for new versions automatically (update.mode).'**
   String get updateModeDescription;
 
   /// The update mode dropdown, as read out.
@@ -13478,7 +13478,7 @@ abstract class AppLocalizations {
   /// No description provided for @appearanceSettingsReplyImageBrandingDescription.
   ///
   /// In en, this message translates to:
-  /// **'Show the BaoCode mark in the bottom-right corner when copying a reply as an image.'**
+  /// **'Show the BaoLink mark in the bottom-right corner when copying a reply as an image.'**
   String get appearanceSettingsReplyImageBrandingDescription;
 
   /// A full date with year for a chat date divider: month is 1 to 12.
@@ -14030,7 +14030,7 @@ abstract class AppLocalizations {
   /// No description provided for @tipsSetupTitle.
   ///
   /// In en, this message translates to:
-  /// **'Set Up BaoCode'**
+  /// **'Set Up BaoLink'**
   String get tipsSetupTitle;
 
   /// No description provided for @tipsSetupCount.
@@ -14084,7 +14084,7 @@ abstract class AppLocalizations {
   /// No description provided for @tipsUpdated.
   ///
   /// In en, this message translates to:
-  /// **'BaoCode was updated to {version}. New: {features}.'**
+  /// **'BaoLink was updated to {version}. New: {features}.'**
   String tipsUpdated(String version, String features);
 
   /// No description provided for @tipsListSeparator.
@@ -14150,19 +14150,19 @@ abstract class AppLocalizations {
   /// No description provided for @cmdStarOnGitHub.
   ///
   /// In en, this message translates to:
-  /// **'Star BaoCode on GitHub'**
+  /// **'Star BaoLink on GitHub'**
   String get cmdStarOnGitHub;
 
   /// No description provided for @starPromptMessage.
   ///
   /// In en, this message translates to:
-  /// **'Enjoying BaoCode?'**
+  /// **'Enjoying BaoLink?'**
   String get starPromptMessage;
 
   /// No description provided for @starPromptDetail.
   ///
   /// In en, this message translates to:
-  /// **'BaoCode is free and open source. If it helps you, a star on GitHub helps other people find it.'**
+  /// **'BaoLink is free and open source (GPL-3.0). If it helps you, a star on GitHub helps other people find it.'**
   String get starPromptDetail;
 
   /// No description provided for @starPromptStar.
@@ -14462,7 +14462,7 @@ abstract class AppLocalizations {
   /// No description provided for @networkSettingsDescription.
   ///
   /// In en, this message translates to:
-  /// **'How BaoCode and the Claude Code it starts reach the internet.'**
+  /// **'How BaoLink reaches the internet and GitHub Releases.'**
   String get networkSettingsDescription;
 
   /// No description provided for @networkProxy.
@@ -14474,7 +14474,7 @@ abstract class AppLocalizations {
   /// No description provided for @networkProxyDescription.
   ///
   /// In en, this message translates to:
-  /// **'The proxy for BaoCode and Claude Code (http.proxyMode). System Proxy follows the system\'s settings, such as Clash\'s system proxy. New sessions take a change; restart a running one for it.'**
+  /// **'The proxy for BaoLink (http.proxyMode). System Proxy follows the system\'s settings, such as Clash\'s system proxy.'**
   String get networkProxyDescription;
 
   /// The proxy dropdown, as read out.
@@ -14570,7 +14570,7 @@ abstract class AppLocalizations {
   /// No description provided for @networkProxyStatusAutoConfig.
   ///
   /// In en, this message translates to:
-  /// **'Direct: the system sets its proxy with an auto-config (PAC) file, which BaoCode doesn\'t follow. Turn on Clash\'s system proxy, or enter the address manually.'**
+  /// **'Direct: the system sets its proxy with an auto-config (PAC) file, which BaoLink doesn\'t follow. Turn on system proxy or enter the address manually.'**
   String get networkProxyStatusAutoConfig;
 
   /// No description provided for @networkProxyRefresh.
@@ -23832,13 +23832,13 @@ abstract class AppLocalizations {
   /// No description provided for @settingsTransferImported.
   ///
   /// In en, this message translates to:
-  /// **'Imported. Some settings take effect once BaoCode restarts.'**
+  /// **'Imported. Some settings take effect once BaoLink restarts.'**
   String get settingsTransferImported;
 
   /// No description provided for @settingsTransferNotAFile.
   ///
   /// In en, this message translates to:
-  /// **'This is not a settings file BaoCode exported.'**
+  /// **'This is not a settings file BaoLink exported.'**
   String get settingsTransferNotAFile;
 
   /// No description provided for @settingsTransferFailed.

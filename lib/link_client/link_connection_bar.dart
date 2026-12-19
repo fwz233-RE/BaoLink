@@ -216,7 +216,7 @@ class _ModeSegmentedSwitch extends StatelessWidget {
           tab(
             BaoLinkMainMode.workbench,
             Codicons.commentDiscussion,
-            'BaoCode 桌面工作台',
+            'BaoLink',
           ),
           const SizedBox(width: 2),
           tab(
