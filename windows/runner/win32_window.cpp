@@ -133,7 +133,7 @@ LONG HeightOf(const RECT& rect) {
 constexpr DWORD kWindows11Build = 22000;
 constexpr DWORD kSystemBackdropBuild = 22523;
 
-constexpr const wchar_t kWindowClassName[] = L"FLUTTER_RUNNER_WIN32_WINDOW";
+constexpr const wchar_t kWindowClassName[] = L"BAOLINK_FLUTTER_RUNNER_WIN32_WINDOW";
 
 /// Registry key for app theme preference.
 ///

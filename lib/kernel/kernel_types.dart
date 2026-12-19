@@ -559,6 +559,7 @@ class KernelTask {
     required this.status,
     required this.startedAt,
     this.toolUseId,
+    this.command,
     this.background = true,
     this.stoppable = true,
     this.summary,
@@ -574,6 +575,9 @@ class KernelTask {
   /// The tool call that started it; a subagent's, even when continued (on a
   /// call of its own): where its card is.
   final String? toolUseId;
+
+  /// Optional shell command line when provided directly by a remote bridge.
+  final String? command;
   final bool background;
 
   /// Whether the user can stop this task directly from the UI via `stop_task`.
@@ -591,6 +595,7 @@ class KernelTask {
     bool? background,
     bool? stoppable,
     String? description,
+    String? command,
     String? outputFile,
   }) => KernelTask(
     id: id,
@@ -599,6 +604,7 @@ class KernelTask {
     status: status ?? this.status,
     startedAt: startedAt,
     toolUseId: toolUseId,
+    command: command ?? this.command,
     background: background ?? this.background,
     stoppable: stoppable ?? this.stoppable,
     summary: summary ?? this.summary,

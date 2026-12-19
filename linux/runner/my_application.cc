@@ -543,6 +543,18 @@ static void window_method_call_cb(FlMethodChannel* channel, FlMethodCall* call,
   } else if (strcmp(name, "readPasteboardImages") == 0) {
     g_autoptr(FlValue) result = clipboard_images_value();
     response = FL_METHOD_RESPONSE(fl_method_success_response_new(result));
+  } else if (strcmp(name, "writePasteboardImage") == 0) {
+    gboolean wrote = FALSE;
+    if (args != nullptr && fl_value_get_type(args) == FL_VALUE_TYPE_MAP) {
+      FlValue* bytes = fl_value_lookup_string(args, "bytes");
+      if (bytes != nullptr &&
+          fl_value_get_type(bytes) == FL_VALUE_TYPE_UINT8_LIST) {
+        wrote = clipboard_write_image(fl_value_get_uint8_list(bytes),
+                                      fl_value_get_length(bytes));
+      }
+    }
+    g_autoptr(FlValue) result = fl_value_new_bool(wrote);
+    response = FL_METHOD_RESPONSE(fl_method_success_response_new(result));
   } else if (strcmp(name, "readImageFile") == 0) {
     const char* path = nullptr;
     if (args != nullptr && fl_value_get_type(args) == FL_VALUE_TYPE_STRING) {
@@ -639,7 +651,19 @@ static void my_application_activate(GApplication* application) {
                           "composited-changed",
                           G_CALLBACK(composited_changed_cb), self,
                           static_cast<GConnectFlags>(0));
-  gtk_window_set_title(window, "BaoCode");
+  gtk_window_set_title(window, "BaoLink");
+  {
+    g_autofree gchar* exe = g_file_read_link("/proc/self/exe", nullptr);
+    if (exe != nullptr) {
+      g_autofree gchar* dir = g_path_get_dirname(exe);
+      g_autofree gchar* icon_path = g_build_filename(
+          dir, "data", "flutter_assets", "assets", "branding", "app_icon.png",
+          nullptr);
+      if (g_file_test(icon_path, G_FILE_TEST_EXISTS)) {
+        gtk_window_set_icon_from_file(window, icon_path, nullptr);
+      }
+    }
+  }
   gtk_window_set_default_size(window, kDefaultWidth, kDefaultHeight);
   GdkGeometry geometry = {};
   geometry.min_width = kMinWidth;

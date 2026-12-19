@@ -15,10 +15,10 @@ import '../keybindings/keybindings_editing.dart';
 import '../keybindings/keybindings_sync.dart';
 import '../keybindings/keymap.dart';
 import '../keybindings/vscode_import.dart';
-import '../l10n/l10n.dart';
 import '../link/link_host.dart';
+import '../link_client/link_client_controller.dart';
+import '../link_client/link_settings_page.dart';
 import '../models/model_providers.dart';
-import '../stash/stash_controller.dart';
 import '../theme/workbench_theme.dart' show WorkbenchThemeService;
 import '../tips/builtin_tips.dart';
 import '../tips/feature_tip.dart';
@@ -44,7 +44,6 @@ import 'pages/network_page.dart';
 import 'pages/notifications_page.dart';
 import 'pages/settings_widgets.dart' show SettingsPage;
 import 'pages/ssh_page.dart';
-import 'pages/stash_hotkey_field.dart';
 import 'pages/stash_page.dart';
 import 'pages/updates_page.dart';
 import 'settings_dialog.dart';
@@ -155,11 +154,7 @@ class AppSettings {
   Widget buildNotice(
     BuildContext context,
     void Function(SettingsSection section) open,
-  ) => Column(
-    mainAxisSize: MainAxisSize.min,
-    crossAxisAlignment: CrossAxisAlignment.stretch,
-    children: [BrowserHistoryNotice(open: () => open(SettingsSection.browser))],
-  );
+  ) => const SizedBox.shrink();
 
   /// [section]'s page of the settings dialog.
   Widget buildPage(BuildContext context, SettingsSection section) {
@@ -167,9 +162,6 @@ class AppSettings {
       case SettingsSection.general:
         return GeneralSettingsPage(
           settings: files?.settings,
-          tips: tips,
-          claudeStatus: claudeStatus,
-          bash: bash,
         );
       case SettingsSection.appearance:
         final themes = WorkbenchThemeService.instance;
@@ -197,13 +189,15 @@ class AppSettings {
           settings: files?.settings,
         );
       case SettingsSection.mobile:
-        return switch (link) {
-          final link? => MobileSettingsPage(host: link),
-          null => SettingsPage(
-            title: context.l10n.settingsSectionMobile,
-            description: context.l10n.mobileSettingsDescription,
-            children: const [],
-          ),
+        return switch (LinkClientController.current) {
+          final ctrl? => LinkRemoteSettingsPage(controller: ctrl),
+          null => switch (link) {
+            final link? => MobileSettingsPage(host: link),
+            null => SettingsPage(
+              title: '远程连接',
+              children: const [],
+            ),
+          },
         };
       case SettingsSection.browser:
         return BrowserSettingsPage(settings: files?.settings);
@@ -233,12 +227,7 @@ class AppSettings {
             onImport: installs == null
                 ? null
                 : () => unawaited(showImport(context)),
-            global: StashController.current == null
-                ? null
-                : StashHotkeyCard(
-                    settings: files?.settings,
-                    label: context.l10n.stashHotkeyGlobal,
-                  ),
+            global: null,
           ),
         );
       case SettingsSection.updates:

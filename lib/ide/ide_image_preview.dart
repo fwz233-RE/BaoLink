@@ -20,10 +20,14 @@ import 'package:flutter/material.dart';
 import 'package:flutter_svg/flutter_svg.dart';
 import 'package:path/path.dart' as p;
 
+import '../chat/chat_models.dart' show ImageAttachment;
+import '../l10n/l10n.dart';
 import '../platform/svg_text_transform.dart';
 import '../theme/workbench_theme.dart' show themeColors;
+import '../workspace/window_controls.dart';
 import 'file_service.dart';
 import 'ide_editor_placeholder.dart';
+import 'ide_menu.dart';
 
 /// [path]'s image, centered at its own size or scaled down to fit, on a
 /// checkerboard where it is transparent; the wheel or a pinch zooms it and
@@ -200,7 +204,7 @@ class _IdeImagePreviewState extends State<IdeImagePreview> {
               ),
             );
           }
-          return Stack(
+          final view = Stack(
             children: [
               Positioned.fill(
                 child: InteractiveViewer(
@@ -228,6 +232,41 @@ class _IdeImagePreviewState extends State<IdeImagePreview> {
                   ),
                 ),
             ],
+          );
+          if (_svg) return view;
+          return GestureDetector(
+            behavior: HitTestBehavior.opaque,
+            onSecondaryTapUp: (details) {
+              final ext = p.extension(widget.path).toLowerCase();
+              final mime = switch (ext) {
+                '.jpg' || '.jpeg' => 'image/jpeg',
+                '.gif' => 'image/gif',
+                '.webp' => 'image/webp',
+                '.bmp' => 'image/bmp',
+                _ => 'image/png',
+              };
+              unawaited(
+                showIdeMenu(
+                  context,
+                  position: details.globalPosition,
+                  entries: [
+                    IdeMenuAction(
+                      context.l10n.imageCopy,
+                      onSelected: () => unawaited(
+                        WindowControls.writePasteboardImage(
+                          ImageAttachment(
+                            bytes: loaded.bytes,
+                            mediaType: mime,
+                            name: p.basename(widget.path),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
+                ),
+              );
+            },
+            child: view,
           );
         },
       ),

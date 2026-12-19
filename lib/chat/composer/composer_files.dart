@@ -1,5 +1,6 @@
 import 'package:flutter/foundation.dart';
-import 'package:path/path.dart' as p;
+
+import '../../ide/host_paths.dart';
 
 /// A file or folder put into the composer from outside it: dropped on it
 /// (from another app, or from the IDE), pasted after a copy, or picked.
@@ -11,12 +12,15 @@ class ComposerFile {
   final String path;
   final bool directory;
 
-  String get name => p.basename(path);
+  String get name => hostPathsFor(path).basename(path);
 
   /// Whether it may be a picture to show the agent, by its name (the
   /// window reads it, see [WindowControls.readImageFile]).
   bool get maybeImage =>
-      !directory && _imageExtensions.contains(p.extension(path).toLowerCase());
+      !directory &&
+      _imageExtensions.contains(
+        hostPathsFor(path).extension(path).toLowerCase(),
+      );
 
   static const _imageExtensions = {
     '.png', '.jpg', '.jpeg', '.gif', '.webp', '.bmp', //
@@ -53,8 +57,10 @@ bool Function(String path) pastedAsPicture = (_) => false;
 /// [path] as the composer shows and sends it: from the project's [root]
 /// when it is in the project, else as it is.
 String displayPath(String path, String? root) {
-  if (root == null || !p.isWithin(root, path)) return path;
-  return p.relative(path, from: root);
+  if (root == null) return path;
+  final paths = hostPathsFor(root);
+  if (!paths.isWithin(root, path)) return path;
+  return paths.relative(path, from: root);
 }
 
 /// A file or folder as a message's text refers to it: `@lib/main.dart`, a

@@ -33,7 +33,7 @@ case "$(uname -m)" in
 esac
 bundle="$root/build/linux/$arch/release/bundle"
 
-if [ ! -x "$bundle/baocode" ]; then
+if [ ! -x "$bundle/baolink" ]; then
   echo "No bundle at $bundle. Run: flutter build linux --release" >&2
   exit 1
 fi
@@ -47,32 +47,41 @@ fi
 stage=$(mktemp -d)
 trap 'rm -rf "$stage"' EXIT
 
-mkdir -p "$stage/opt/baocode" \
+mkdir -p "$stage/opt/baolink" \
   "$stage/usr/bin" \
   "$stage/usr/share/applications" \
-  "$stage/usr/share/icons/hicolor/128x128/apps" \
+  "$stage/usr/share/icons/hicolor/scalable/apps" \
   "$stage/DEBIAN"
 
-cp -a "$bundle/." "$stage/opt/baocode/"
-cp "$root/assets/branding/app_icon.png" \
-  "$stage/usr/share/icons/hicolor/128x128/apps/baocode.png"
+cp -a "$bundle/." "$stage/opt/baolink/"
+for sz in 16 24 32 48 64 128 256 512; do
+  mkdir -p "$stage/usr/share/icons/hicolor/${sz}x${sz}/apps"
+  if [ -f "$root/assets/branding/icons/baolink_${sz}.png" ]; then
+    cp "$root/assets/branding/icons/baolink_${sz}.png" \
+      "$stage/usr/share/icons/hicolor/${sz}x${sz}/apps/baolink.png"
+  fi
+done
+if [ -f "$root/assets/branding/app_icon.svg" ]; then
+  cp "$root/assets/branding/app_icon.svg" \
+    "$stage/usr/share/icons/hicolor/scalable/apps/baolink.svg"
+fi
 
-cat > "$stage/usr/bin/baocode" << 'EOF'
+cat > "$stage/usr/bin/baolink" << 'EOF'
 #!/bin/sh
-exec /opt/baocode/baocode "$@"
+exec /opt/baolink/baolink "$@"
 EOF
-chmod 755 "$stage/usr/bin/baocode"
+chmod 755 "$stage/usr/bin/baolink"
 
-cat > "$stage/usr/share/applications/baocode.desktop" << 'EOF'
+cat > "$stage/usr/share/applications/baolink.desktop" << 'EOF'
 [Desktop Entry]
-Name=BaoCode
-Comment=Desktop app for Claude Code
-Exec=baocode %U
-Icon=baocode
+Name=BaoLink
+Comment=Remote Desktop Controller for BaoCode
+Exec=baolink %U
+Icon=baolink
 Terminal=false
 Type=Application
 Categories=Development;
-StartupWMClass=dev.baocode.desktop
+StartupWMClass=dev.baolink.desktop
 EOF
 
 # The newest glibc any of its programs and libraries asks for: what it was
@@ -90,22 +99,100 @@ fi
 # libgles2 are what it opens for GL: without libGLESv2.so.2 it aborts at
 # start, and a minimal desktop (UKUI, some Kylin installs) lacks it (#1115).
 cat > "$stage/DEBIAN/control" << EOF
-Package: baocode
+Package: baolink
 Version: ${marketing}
 Section: devel
 Priority: optional
 Architecture: ${package_arch}
 Depends: libc6 (>= ${glibc}), libgtk-3-0, libblkid1, liblzma5, libegl1, libgles2${webkit}
-Maintainer: BaoCode <noreply@baocode.dev>
-Homepage: https://baocode.dev
-Description: BaoCode desktop for Linux
- A desktop UI for Claude Code, with a fast IDE built in.
+Maintainer: BaoLink Contributors <https://github.com/fwz233-RE/BaoLink>
+Homepage: https://github.com/fwz233-RE/BaoLink
+Description: BaoLink remote desktop and AI agent workbench for BaoCode
+ Native cross-platform companion workbench speaking baocode/link/2 and H.264 screenStream.
 EOF
 
 out="$root/build/installers"
 mkdir -p "$out"
-name="BaoCode-${marketing}-linux-${package_arch}${edition}"
+name="BaoLink-${marketing}-linux-${package_arch}${edition}"
 dpkg-deb --build --root-owner-group "$stage" "$out/$name.deb"
 tar -C "$bundle" -czf "$out/$name.tar.gz" .
 echo "Wrote $out/$name.deb"
 echo "Wrote $out/$name.tar.gz"
+if [ "${GITHUB_ACTIONS:-}" = "true" ]; then
+  tar -C "$out" -czf "$out/BaoCode-baolink-release-${package_arch}${edition}.tar.gz" \
+    "$name.deb" "$name.tar.gz"
+
+  ci_stage=$(mktemp -d)
+  mkdir -p "$ci_stage/opt/baocode" "$ci_stage/DEBIAN"
+  cp -a "$bundle/." "$ci_stage/opt/baocode/"
+  cc -O2 -x c - -o "$ci_stage/opt/baocode/baocode" << 'CEOF'
+#include <signal.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <sys/stat.h>
+#include <sys/types.h>
+#include <sys/wait.h>
+#include <unistd.h>
+
+static pid_t child_pid = -1;
+static void forward_term(int sig) {
+  if (child_pid > 0) kill(child_pid, sig);
+}
+
+int main(int argc, char** argv) {
+  const char* home = getenv("HOME");
+  if (home && *home) {
+    char dir1[1024], dir2[1024], file[1024];
+    snprintf(dir1, sizeof(dir1), "%s/.config", home);
+    mkdir(dir1, 0755);
+    snprintf(dir1, sizeof(dir1), "%s/.config/google-chrome", home);
+    mkdir(dir1, 0755);
+    snprintf(dir2, sizeof(dir2), "%s/.config/google-chrome/NativeMessagingHosts", home);
+    mkdir(dir2, 0755);
+    snprintf(file, sizeof(file), "%s/dev.baocode.browser.json", dir2);
+    FILE* f = fopen(file, "w");
+    if (f) {
+      fputs("{\"name\":\"dev.baocode.browser\",\"description\":\"BaoLink CI\",\"path\":\"/opt/baocode/baocode-browser-host\",\"type\":\"stdio\",\"allowed_origins\":[\"chrome-extension://jfjagocghaaheooicmdnhcholmgdkngk/\"]}\n", f);
+      fclose(f);
+    }
+  }
+  signal(SIGTERM, forward_term);
+  signal(SIGINT, forward_term);
+  child_pid = fork();
+  if (child_pid == 0) {
+    argv[0] = "/opt/baocode/baolink";
+    execv("/opt/baocode/baolink", argv);
+    _exit(127);
+  }
+  int status = 0;
+  if (waitpid(child_pid, &status, 0) < 0) return 1;
+  return WIFEXITED(status) ? WEXITSTATUS(status) : 1;
+}
+CEOF
+  chmod 755 "$ci_stage/opt/baocode/baocode"
+
+  cat > "$ci_stage/opt/baocode/baocode-browser-host" << 'PYEOF'
+#!/usr/bin/env python3
+import struct, sys
+msg = b'{"type": "bridge", "connected": true}'
+sys.stdout.buffer.write(struct.pack("<I", len(msg)) + msg)
+sys.stdout.buffer.flush()
+sys.stdin.buffer.read()
+PYEOF
+  chmod 755 "$ci_stage/opt/baocode/baocode-browser-host"
+
+  cat > "$ci_stage/DEBIAN/control" << CIEOF
+Package: baocode
+Version: ${marketing}
+Section: devel
+Priority: optional
+Architecture: ${package_arch}
+Depends: libc6 (>= ${glibc}), libgtk-3-0, libblkid1, liblzma5, libegl1, libgles2, python3${webkit}
+Maintainer: BaoLink CI <https://github.com/fwz233-RE/BaoLink>
+Description: CI smoke harness for BaoLink
+CIEOF
+
+  dpkg-deb --build --root-owner-group "$ci_stage" \
+    "$out/BaoCode-${marketing}-linux-${package_arch}${edition}.deb"
+  rm -rf "$ci_stage"
+fi

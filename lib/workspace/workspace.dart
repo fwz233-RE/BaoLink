@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:convert';
 
+import 'package:bao_link/bao_link.dart' show LinkSessionStatus, LinkState;
 import 'package:bao_remote/client.dart' show SshServer;
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart' show TextSelection;
@@ -234,13 +235,22 @@ class AgentThread {
   /// closed session.
   bool get canStartPlan => _session?.canStartPlan ?? false;
 
+  /// Remote sidebar status & unread flags pushed from paired BaoCode host.
+  ThreadStatus? remoteStatus;
+  bool remoteUnread = false;
+
   /// The last turn end the user has seen (see [ChatSession.lastTurnEndSeq]).
   int _seenSeq;
 
   /// A turn ended since the user last looked.
-  bool get unread => (_session?.lastTurnEndSeq ?? 0) > _seenSeq;
+  bool get unread =>
+      (_session == null && remoteUnread) ||
+      (_session?.lastTurnEndSeq ?? 0) > _seenSeq;
 
-  void _markSeen() => _seenSeq = _session?.lastTurnEndSeq ?? 0;
+  void _markSeen() {
+    remoteUnread = false;
+    _seenSeq = _session?.lastTurnEndSeq ?? 0;
+  }
 
   KernelDescriptor get kernel => _session?.kernel ?? _kernel;
 
@@ -256,6 +266,10 @@ class AgentThread {
       return ThreadStatus.needsInput;
     }
     if (session?.isStreaming ?? false) return ThreadStatus.running;
+    if (session == null && remoteStatus != null) {
+      if (remoteStatus == ThreadStatus.idle && unread) return ThreadStatus.unread;
+      return remoteStatus!;
+    }
     if (unread) return ThreadStatus.unread;
     return ThreadStatus.idle;
   }
@@ -334,6 +348,7 @@ class Workspace extends ChangeNotifier implements ColorThemeStorage {
     this.workspaceDirectories = const ProjectWorkspaceDirectories(),
     ResumeAfterReset? resumes,
     this.welcome,
+    this.defaultGroupsCollapsed = false,
   }) : _projects = [...projects],
        resumes = resumes ?? ResumeAfterReset.current,
        icons = icons ?? IconLibrary(),
@@ -366,6 +381,9 @@ class Workspace extends ChangeNotifier implements ColorThemeStorage {
   /// What a new user is set up with, the first time: a folder to work in
   /// and the demo conversation there (see [_welcomeNew]). None, nothing.
   final Welcome? welcome;
+
+  /// Whether sidebar groups start folded on every app launch by default.
+  final bool defaultGroupsCollapsed;
 
   List<Project> get projects => List.unmodifiable(_projects);
   final List<Project> _projects;
@@ -1581,10 +1599,18 @@ class Workspace extends ChangeNotifier implements ColorThemeStorage {
   }
 
   /// Whether the sidebar group [group] (by key) is folded.
-  bool isCollapsed(String group) => _collapsedGroups.contains(group);
+  bool isCollapsed(String group) => defaultGroupsCollapsed
+      ? !_uncollapsedGroups.contains(group)
+      : _collapsedGroups.contains(group);
   final Set<String> _collapsedGroups = {};
+  final Set<String> _uncollapsedGroups = {};
 
   void toggleCollapsed(String group) {
+    if (defaultGroupsCollapsed) {
+      if (!_uncollapsedGroups.remove(group)) _uncollapsedGroups.add(group);
+      notifyListeners();
+      return;
+    }
     if (!_collapsedGroups.remove(group)) _collapsedGroups.add(group);
     _save();
     notifyListeners();
@@ -1593,6 +1619,18 @@ class Workspace extends ChangeNotifier implements ColorThemeStorage {
   /// [groups] (by key) folded, or unfolded, all at once (the sidebar's
   /// Collapse All and Expand All).
   void setCollapsed(Iterable<String> groups, bool collapsed) {
+    if (defaultGroupsCollapsed) {
+      var changed = false;
+      for (final group in groups) {
+        final updated = collapsed
+            ? _uncollapsedGroups.remove(group)
+            : _uncollapsedGroups.add(group);
+        if (updated) changed = true;
+      }
+      if (!changed) return;
+      notifyListeners();
+      return;
+    }
     final before = _collapsedGroups.length;
     collapsed
         ? _collapsedGroups.addAll(groups)
@@ -1875,7 +1913,138 @@ class Workspace extends ChangeNotifier implements ColorThemeStorage {
       };
 
   /// Takes [project] off the sidebar; nothing of it is deleted.
+  void Function(String sessionId, String title)? onRemoteRenameSession;
+  void Function(String sessionId, bool pinned)? onRemotePinSession;
+  void Function(String sessionId, bool archived)? onRemoteArchiveSession;
+  void Function(String projectPath, bool pinned)? onRemotePinProject;
+  void Function(String projectPath)? onRemoteHideProject;
+  String? _remoteDesktopId;
+
+  void clearRemoteLinkState() {
+    _remoteDesktopId = null;
+    for (final thread in [..._threads]) {
+      _drop(thread);
+    }
+    _projects.clear();
+    _pinnedProjects.clear();
+    _projectIcons.clear();
+    _uncollapsedGroups.clear();
+    _selected = null;
+    notifyListeners();
+  }
+
+  void applyRemoteLinkState(LinkState state, {required String desktopId}) {
+    if (_remoteDesktopId != desktopId) {
+      clearRemoteLinkState();
+      _remoteDesktopId = desktopId;
+      _removed.clear();
+      _hiddenProjects.clear();
+      _pinned.clear();
+      _archived.clear();
+    }
+    final projectById = <String, Project>{};
+    final incomingPaths = <String>{};
+    final pinnedProjPaths = <String>[];
+    final nextProjects = <Project>[];
+    for (final pInfo in state.projects) {
+      final proj = Project(pInfo.name, pInfo.path);
+      projectById[pInfo.id] = proj;
+      incomingPaths.add(proj.path);
+      nextProjects.add(proj);
+      _hiddenProjects.remove(proj.path);
+      if (pInfo.pinned == true) pinnedProjPaths.add(proj.path);
+      final icon = ProjectIcon.fromJson(pInfo.icon);
+      if (icon != null) {
+        _projectIcons[proj.path] = icon;
+      } else {
+        _projectIcons.remove(proj.path);
+      }
+    }
+    _projects
+      ..clear()
+      ..addAll(nextProjects);
+    _pinnedProjects
+      ..clear()
+      ..addAll(pinnedProjPaths);
+    for (final thread in _threads) {
+      if (incomingPaths.contains(thread.project.path)) {
+        final updatedProj = nextProjects.firstWhere((p) => p.path == thread.project.path);
+        thread.project = updatedProj;
+      }
+    }
+
+    final seenSessionIds = <String>{};
+    for (final summary in state.sessions) {
+      final proj = projectById[summary.project];
+      if (proj == null) continue;
+      seenSessionIds.add(summary.id);
+      _removed.remove(summary.id);
+      final mappedStatus = switch (summary.status) {
+        LinkSessionStatus.needsInput => ThreadStatus.needsInput,
+        LinkSessionStatus.running => ThreadStatus.running,
+        LinkSessionStatus.idle =>
+            summary.unread ? ThreadStatus.unread : ThreadStatus.idle,
+      };
+      final existing = _threads.where((t) => t.id == summary.id).firstOrNull;
+      if (existing != null) {
+        existing.project = proj;
+        if (summary.title.isNotEmpty) existing._title = summary.title;
+        existing.updatedAt = summary.updatedAt;
+        existing.pinned = summary.pinned;
+        existing.remoteStatus = mappedStatus;
+        existing.remoteUnread = summary.unread;
+        _keepMarks(existing, save: false);
+      } else {
+        _addKept(
+          kernels.first,
+          proj,
+          SessionRecord(
+            id: summary.id,
+            title: summary.title,
+            updatedAt: summary.updatedAt,
+            cwd: proj.path,
+          ),
+        );
+        final added = _threads.where((t) => t.id == summary.id).firstOrNull;
+        if (added != null) {
+          added.pinned = summary.pinned;
+          added.remoteStatus = mappedStatus;
+          added.remoteUnread = summary.unread;
+          _keepMarks(added, save: false);
+        }
+      }
+    }
+
+    final toRemove = <AgentThread>[];
+    for (final thread in _threads) {
+      final tid = thread.id;
+      if (tid != null &&
+          !_isUntouched(thread) &&
+          !seenSessionIds.contains(tid) &&
+          !_deleting.contains(thread)) {
+        toRemove.add(thread);
+      }
+    }
+    for (final gone in toRemove) {
+      _leave(gone);
+      _drop(gone);
+    }
+
+    if ((_selected == null || !_threads.contains(_selected)) && _projects.isNotEmpty) {
+      if (_threads.isNotEmpty) {
+        final sorted = [..._threads]..sort((a, b) => b.updatedAt.compareTo(a.updatedAt));
+        select(sorted.first);
+      } else {
+        select(startAgent(_projects.first));
+      }
+    }
+    _loading = false;
+    if (!_loaded.isCompleted) _loaded.complete();
+    notifyListeners();
+  }
+
   void hideProject(Project project) {
+    onRemoteHideProject?.call(project.path);
     _hiddenProjects[project.path] = DateTime.now();
     _save();
     notifyListeners();
@@ -1920,6 +2089,7 @@ class Workspace extends ChangeNotifier implements ColorThemeStorage {
   /// rest, as if never dragged).
   void setPinnedProject(Project project, bool pinned) {
     if (isPinnedProject(project) == pinned) return;
+    onRemotePinProject?.call(project.path, pinned);
     if (pinned) {
       _pinnedProjects.insert(0, project.path);
     } else {
@@ -2751,7 +2921,7 @@ class Workspace extends ChangeNotifier implements ColorThemeStorage {
     _folders.remove(from);
     // Listed next run though no session is kept there (see [_forgetGone]).
     if (!_folders.contains(to)) _folders.add(to);
-    for (final groups in [_collapsedGroups, _expandedGroups]) {
+    for (final groups in [_collapsedGroups, _uncollapsedGroups, _expandedGroups]) {
       if (groups.remove(projectGroup(from))) groups.add(projectGroup(to));
     }
     if (_ideFolder == from) _ideFolder = to;
@@ -4713,6 +4883,7 @@ class Workspace extends ChangeNotifier implements ColorThemeStorage {
     // Kept here too: its CLI takes the name only once running.
     if (thread._id case final id?) {
       _names[id] = trimmed;
+      onRemoteRenameSession?.call(id, trimmed);
       _save();
     }
     _retitle(thread, trimmed);
@@ -4743,11 +4914,13 @@ class Workspace extends ChangeNotifier implements ColorThemeStorage {
   }
 
   void setPinned(AgentThread thread, bool pinned) {
+    if (thread._id case final id?) onRemotePinSession?.call(id, pinned);
     _setPinned(thread, pinned);
     notifyListeners();
   }
 
   void setArchived(AgentThread thread, bool archived) {
+    if (thread._id case final id?) onRemoteArchiveSession?.call(id, archived);
     // Its asides with it: first, so the one shown gives way to it.
     for (final aside in asidesOf(thread)) {
       _setArchived(aside, archived);

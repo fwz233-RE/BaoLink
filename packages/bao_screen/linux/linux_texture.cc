@@ -28,9 +28,13 @@ static gboolean bao_screen_texture_copy_pixels(FlPixelBufferTexture* texture,
                                                uint32_t* width,
                                                uint32_t* height,
                                                GError** error) {
-  (void)error;
   auto* self = BAO_SCREEN_TEXTURE(texture);
-  if (!self->mutex || !self->staging_rgba || !self->front_rgba) {
+  if (!self || !self->mutex || !self->staging_rgba || !self->front_rgba) {
+    if (error && !*error) {
+      g_set_error_literal(error,
+                          g_quark_from_static_string("bao_screen_texture"), 1,
+                          "BaoScreenTexture already disposed");
+    }
     return FALSE;
   }
 
@@ -47,6 +51,11 @@ static gboolean bao_screen_texture_copy_pixels(FlPixelBufferTexture* texture,
 
   if (self->front_rgba->empty() || self->front_width == 0 ||
       self->front_height == 0) {
+    if (error && !*error) {
+      g_set_error_literal(error,
+                          g_quark_from_static_string("bao_screen_texture"), 2,
+                          "BaoScreenTexture waiting for first frame");
+    }
     return FALSE;
   }
 
@@ -76,11 +85,17 @@ static void bao_screen_texture_class_init(BaoScreenTextureClass* klass) {
 static void bao_screen_texture_init(BaoScreenTexture* self) {
   self->mutex = new std::mutex();
   self->staging_rgba = new std::vector<uint8_t>();
-  self->front_rgba = new std::vector<uint8_t>();
+  // Initialize front buffer with a valid 2x2 dark canvas RGBA pixel block so
+  // early Impeller/OpenGL texture population never hits an empty buffer or
+  // triggers a GError warning before the first H.264 IDR frame is swapped in.
+  self->front_rgba = new std::vector<uint8_t>{
+      5, 8, 15, 255, 5, 8, 15, 255,
+      5, 8, 15, 255, 5, 8, 15, 255,
+  };
   self->staging_width = 0;
   self->staging_height = 0;
-  self->front_width = 0;
-  self->front_height = 0;
+  self->front_width = 2;
+  self->front_height = 2;
   self->has_new_frame = false;
 }
 

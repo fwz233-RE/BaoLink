@@ -6,6 +6,7 @@ import 'package:flutter/widgets.dart';
 import '../../ide/ide_button.dart';
 import '../../l10n/l10n.dart';
 import '../../link/link_host.dart';
+import '../../link_client/link_client_controller.dart';
 import '../../theme/app_theme.dart';
 import '../../theme/codicons.dart';
 import '../../tips/star_prompt.dart' show StarPrompt;
@@ -24,9 +25,13 @@ class AboutSettingsPage extends StatelessWidget {
   /// The phones' link, whose key is the device id; none, none shown.
   final LinkHost? host;
 
+  static final baolinkRepository = Uri.parse(
+    'https://github.com/fwz233-RE/BaoLink',
+  );
+  static final upstreamRepository = StarPrompt.repository;
   static final website = Uri.parse('https://baocode.dev');
-  static final issues = StarPrompt.repository.replace(
-    path: '${StarPrompt.repository.path}/issues',
+  static final issues = Uri.parse(
+    'https://github.com/fwz233-RE/BaoLink/issues',
   );
 
   void _open(Uri url) => unawaited(openExternal('$url'));
@@ -35,10 +40,10 @@ class AboutSettingsPage extends StatelessWidget {
   Widget build(BuildContext context) {
     final l10n = context.l10n;
     final zh = Localizations.localeOf(context).languageCode == 'zh';
-    final changelog = website.replace(
-      path: zh ? '/zh/changelog' : '/changelog',
+    final changelog = Uri.parse(
+      'https://github.com/fwz233-RE/BaoLink/releases',
     );
-    final repository = StarPrompt.repository;
+    final repository = baolinkRepository;
     return SettingsPage(
       title: l10n.settingsSectionAbout,
       lead: Padding(
@@ -64,7 +69,7 @@ class AboutSettingsPage extends StatelessWidget {
                     textBaseline: TextBaseline.alphabetic,
                     children: [
                       Text(
-                        'BaoCode',
+                        'BaoLink',
                         style: TextStyle(
                           color: AppColors.textPrimary,
                           fontSize: 17,
@@ -87,7 +92,12 @@ class AboutSettingsPage extends StatelessWidget {
                     ],
                   ),
                   const SizedBox(height: 4),
-                  Text(l10n.aboutTagline, style: SettingsText.lead),
+                  Text(
+                    zh
+                        ? 'BaoCode 跨设备原生远程控制工作台（baocode/link/2）'
+                        : 'Native Remote Desktop Workbench for BaoCode (baocode/link/2)',
+                    style: SettingsText.lead,
+                  ),
                   const SizedBox(height: 6),
                   Text(
                     l10n.starPromptDetail,
@@ -118,12 +128,13 @@ class AboutSettingsPage extends StatelessWidget {
               ),
             ),
             SettingsRow(
-              label: l10n.aboutWebsite,
-              description: website.host,
+              label: zh ? '上游项目 (BaoCode)' : 'Upstream (BaoCode)',
+              description:
+                  '${upstreamRepository.host}${upstreamRepository.path}',
               trailing: IdeButton(
                 label: l10n.aboutOpen,
                 secondary: true,
-                onPressed: () => _open(website),
+                onPressed: () => _open(upstreamRepository),
               ),
             ),
             SettingsRow(
@@ -144,7 +155,11 @@ class AboutSettingsPage extends StatelessWidget {
                 onPressed: () => _open(issues),
               ),
             ),
-            if (host case final host?) _DeviceIdRow(host: host),
+            if (LinkClientController.current?.identity?.id case final id?
+                when id.isNotEmpty)
+              _ClientDeviceIdRow(id: id)
+            else if (host case final host?)
+              _DeviceIdRow(host: host),
           ],
         ),
       ],
@@ -211,6 +226,51 @@ class _DeviceIdRowState extends State<_DeviceIdRow> {
           ),
         );
       },
+    );
+  }
+}
+
+class _ClientDeviceIdRow extends StatefulWidget {
+  const _ClientDeviceIdRow({required this.id});
+
+  final String id;
+
+  @override
+  State<_ClientDeviceIdRow> createState() => _ClientDeviceIdRowState();
+}
+
+class _ClientDeviceIdRowState extends State<_ClientDeviceIdRow> {
+  bool _copied = false;
+  Timer? _timer;
+
+  @override
+  void dispose() {
+    _timer?.cancel();
+    super.dispose();
+  }
+
+  Future<void> _copy() async {
+    await Clipboard.setData(ClipboardData(text: widget.id));
+    if (!mounted) return;
+    _timer?.cancel();
+    setState(() => _copied = true);
+    _timer = Timer(const Duration(seconds: 2), () {
+      if (mounted) setState(() => _copied = false);
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final l10n = context.l10n;
+    return SettingsRow(
+      label: l10n.aboutDeviceId,
+      description: widget.id,
+      trailing: IdeButton(
+        label: _copied ? l10n.mobilePairCopied : l10n.aboutCopy,
+        icon: _copied ? Codicons.check : Codicons.copy,
+        secondary: true,
+        onPressed: _copy,
+      ),
     );
   }
 }

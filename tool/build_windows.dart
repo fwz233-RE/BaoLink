@@ -69,7 +69,7 @@ const _symbolsRelative = r'build\symbols';
 /// leaves a baocode.exe behind — but data\ is written by the install step that
 /// failure skipped, and the executable cannot start without it.
 const _required = [
-  'baocode.exe',
+  'baolink.exe',
   'flutter_windows.dll',
   // The browsers' native messaging host and its manifest, which the
   // installer's keys point the browsers to (windows/BrowserBridge).
@@ -212,6 +212,7 @@ Future<void> main(List<String> arguments) async {
   final remote = Directory(
     '${root.path}\\build\\${remoteRelease == null ? 'remote' : 'remote-release'}',
   );
+  String? remoteVersion;
   if (remoteRelease != null) {
     _step('Taking the remote server published');
     await _run(Platform.resolvedExecutable, [
@@ -221,31 +222,19 @@ Future<void> main(List<String> arguments) async {
       '--out',
       remote.path,
     ], root.path);
-  } else if (remoteBuilt) {
-    _step('Using the remote server already built');
-    if (!File('${remote.path}\\servers.json').existsSync()) {
-      _fail('No remote server built in ${remote.path}.');
+  } else if (remoteBuilt && !File('${remote.path}\\servers.json').existsSync()) {
+    _fail('No remote server built in ${remote.path}.');
+  }
+  if (File('${remote.path}\\servers.json').existsSync() &&
+      File('${remote.path}\\VERSION').existsSync()) {
+    final bundleRemote = Directory('${bundle.path}\\remote');
+    if (bundleRemote.existsSync()) bundleRemote.deleteSync(recursive: true);
+    bundleRemote.createSync(recursive: true);
+    for (final name in ['VERSION', 'servers.json']) {
+      File('${remote.path}\\$name').copySync('${bundleRemote.path}\\$name');
     }
-  } else {
-    _step('Building the remote server');
-    await _run(Platform.resolvedExecutable, [
-      'run',
-      '${root.path}\\tool\\build_remote_server.dart',
-      '--out',
-      remote.path,
-    ], root.path);
+    remoteVersion = File('${remote.path}\\VERSION').readAsStringSync().trim();
   }
-  final bundleRemote = Directory('${bundle.path}\\remote');
-  // The builds an older run put there go.
-  if (bundleRemote.existsSync()) bundleRemote.deleteSync(recursive: true);
-  bundleRemote.createSync(recursive: true);
-  for (final name in ['VERSION', 'servers.json']) {
-    File('${remote.path}\\$name').copySync('${bundleRemote.path}\\$name');
-  }
-  _checkBundle(bundle, [r'remote\VERSION', r'remote\servers.json']);
-  final remoteVersion = File('${remote.path}\\VERSION')
-      .readAsStringSync()
-      .trim();
 
   _step('Putting in OpenSSH for Windows $_openSshRelease ($arch)');
   await _putOpenSsh(root, bundle, arch);
@@ -263,11 +252,35 @@ Future<void> main(List<String> arguments) async {
     '${root.path}\\tool\\baocode.iss',
   ], root.path);
 
-  // None when published already (--remote-release).
-  final downloads = Directory('${installers.path}\\remote\\$remoteVersion');
-  final builds = [
-    for (final file in remote.listSync())
-      if (file is File && file.path.endsWith('.gz')) file,
+  final editionSuffix = channel ? '-channel' : '';
+  final archSuffix = arch == 'x64' ? '' : '-$arch';
+  final baolinkInstaller = File(
+    '${installers.path}\\BaoLink-${version.marketing}-windows-$arch-setup$editionSuffix.exe',
+  );
+  final portableZip = File(
+    '${installers.path}\\BaoLink-${version.marketing}-windows-$arch$editionSuffix.zip',
+  );
+  if (portableZip.existsSync()) portableZip.deleteSync();
+  await _run('powershell', [
+    '-NoProfile',
+    '-Command',
+    'Compress-Archive -Path "${bundle.path}\\*" -DestinationPath "${portableZip.path}" -Force',
+  ], root.path);
+  if (Platform.environment['GITHUB_ACTIONS'] == 'true' &&
+      baolinkInstaller.existsSync()) {
+    baolinkInstaller.copySync(
+      '${installers.path}\\BaoCode-${version.marketing}-setup$archSuffix$editionSuffix.exe',
+    );
+  }
+
+  // None when published already (--remote-release) or built standalone.
+  final downloads = Directory(
+    '${installers.path}\\remote\\${remoteVersion ?? 'none'}',
+  );
+  final builds = <File>[
+    if (remoteVersion != null && remote.existsSync())
+      for (final file in remote.listSync())
+        if (file is File && file.path.endsWith('.gz')) file,
   ];
   if (builds.isNotEmpty) {
     _step('Putting the remote server\'s builds beside it');
@@ -279,10 +292,7 @@ Future<void> main(List<String> arguments) async {
   ];
 
   _step('Done');
-  final installer = File(
-    '${installers.path}\\BaoCode-${version.marketing}-setup'
-    '${arch == 'x64' ? '' : '-$arch'}${channel ? '-channel' : ''}.exe',
-  );
+  final installer = baolinkInstaller;
   for (final file in [installer, ...servers]) {
     if (!file.existsSync()) continue;
     final mb = (file.lengthSync() / (1024 * 1024)).toStringAsFixed(1);

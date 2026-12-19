@@ -1,0 +1,760 @@
+import 'dart:async';
+
+import 'package:bao_link/bao_link.dart';
+import 'package:bao_screen/bao_screen.dart';
+import 'package:baocode/link/screen_host_service.dart';
+import 'package:baocode/link_client/link_client_controller.dart';
+import 'package:baocode/link_client/link_connection_bar.dart';
+import 'package:baocode/link_client/link_screen_view.dart';
+import 'package:flutter/gestures.dart' as gestures;
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_test/flutter_test.dart';
+
+class _TestLinkClientController extends LinkClientController {
+  _TestLinkClientController(this._testPeer) : super(enableLanDiscovery: false);
+
+  final LinkPeer _testPeer;
+
+  @override
+  LinkPeer? get peer => _testPeer;
+}
+
+class _FakeScreenHost extends BaoScreenHost {
+  _FakeScreenHost() : super.base();
+
+  final StreamController<EncodedVideoFrame> framesCtrl =
+      StreamController<EncodedVideoFrame>.broadcast();
+  final List<ScreenInputEvent> injected = [];
+  int? lastCapturedDisplayId;
+  int forceIdrUpdates = 0;
+
+  @override
+  Stream<EncodedVideoFrame> get frames => framesCtrl.stream;
+
+  @override
+  Future<ScreenPermissions> checkPermissions() async =>
+      const ScreenPermissions(screen: true, input: true, platform: 'windows');
+
+  @override
+  Future<ScreenPermissions> requestPermissions({
+    bool screen = true,
+    bool input = false,
+  }) => checkPermissions();
+
+  @override
+  Future<bool> openPermissionSettings(ScreenPermissionKind kind) async => true;
+
+  @override
+  Future<List<ScreenDisplay>> listDisplays() async => const [
+    ScreenDisplay(
+      id: 2,
+      name: 'Main 4K',
+      width: 1920,
+      height: 1080,
+      scale: 1.0,
+      primary: true,
+      active: true,
+    ),
+    ScreenDisplay(
+      id: 5,
+      name: 'Side Monitor',
+      width: 1600,
+      height: 900,
+      scale: 1.0,
+    ),
+  ];
+
+  @override
+  Future<ScreenCaptureResult> startCapture({
+    required int displayId,
+    required int maxWidth,
+    required int maxHeight,
+    required int fps,
+    required int bitrateKbps,
+  }) async {
+    lastCapturedDisplayId = displayId;
+    return const ScreenCaptureResult(ok: true, width: 1920, height: 1080);
+  }
+
+  @override
+  Future<bool> updateCapture({
+    int? displayId,
+    int? maxWidth,
+    int? maxHeight,
+    int? fps,
+    int? bitrateKbps,
+    bool? forceIdr,
+  }) async {
+    if (displayId != null) lastCapturedDisplayId = displayId;
+    if (forceIdr ?? false) forceIdrUpdates++;
+    return true;
+  }
+
+  @override
+  Future<void> stopCapture() async {}
+
+  @override
+  Future<bool> injectInput(Uint8List payload) async {
+    injected.add(ScreenInputEvent.fromNativePayload(payload));
+    return true;
+  }
+
+  String clipboardText = 'remote-clip';
+  final List<String> writtenClipboards = [];
+
+  @override
+  Future<String?> readClipboard() async => clipboardText;
+
+  @override
+  Future<bool> writeClipboard(String text) async {
+    clipboardText = text;
+    writtenClipboards.add(text);
+    return true;
+  }
+
+  @override
+  Future<void> dispose() async {
+    await framesCtrl.close();
+  }
+}
+
+class _FakeScreenViewer extends BaoScreenViewer {
+  _FakeScreenViewer() : super.base();
+
+  bool nextDecodeOk = true;
+  int fedCount = 0;
+  bool _disposed = false;
+
+  @override
+  int? get viewerId => 1;
+
+  @override
+  int? get textureId => 77;
+
+  @override
+  bool get isDisposed => _disposed;
+
+  @override
+  Future<ScreenViewerHandle> initialize() async =>
+      const ScreenViewerHandle(viewerId: 1, textureId: 77);
+
+  @override
+  Future<void> feedFrame(EncodedVideoFrame frame) async {
+    await feedFrameDetailed(frame);
+  }
+
+  @override
+  Future<({bool decoded, int width, int height})> feedFrameDetailed(
+    EncodedVideoFrame frame,
+  ) async {
+    fedCount++;
+    return (
+      decoded: nextDecodeOk,
+      width: nextDecodeOk ? frame.width : 0,
+      height: nextDecodeOk ? frame.height : 0,
+    );
+  }
+
+  @override
+  Future<void> dispose() async {
+    _disposed = true;
+  }
+}
+
+void main() {
+  testWidgets('LinkScreenView E2E handshake, decode gate, mouse & keyboard', (
+    tester,
+  ) async {
+    final net = MemoryLinkNetwork();
+    final hostNode = net.node('host-id');
+    final clientNode = net.node('client-id');
+
+    final fakeHost = _FakeScreenHost();
+    final screenHostService = ScreenHostService(
+      host: fakeHost,
+      virtualDisplayIdleDisableDelay: Duration.zero,
+    )..configure(allowView: true, allowControl: true);
+
+    LinkPeer? serverPeer;
+    final serverSub = hostNode.incoming.listen((conn) async {
+      serverPeer = await LinkPeer.accept(
+        conn,
+        onChannel: (method, params, channel) => screenHostService.handleChannel(
+          serverPeer!,
+          'BaoLink',
+          params,
+          channel,
+        ),
+      );
+    });
+
+    LinkPeer? connectedClient;
+    unawaited(() async {
+      final c = await clientNode.connect(const LinkAddress('host-id'));
+      connectedClient = await LinkPeer.connect(c);
+    }());
+    await tester.pump(const Duration(milliseconds: 50));
+    final clientPeer = connectedClient!;
+    await tester.pump(const Duration(milliseconds: 20));
+
+    final ctrl = _TestLinkClientController(clientPeer);
+    final fakeViewer = _FakeScreenViewer()..nextDecodeOk = false;
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: SizedBox(
+            width: 960,
+            height: 640,
+            child: LinkScreenView(
+              controller: ctrl,
+              viewerFactory: () => fakeViewer,
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.pump(const Duration(milliseconds: 80));
+
+    expect(fakeHost.lastCapturedDisplayId, 2);
+    expect(find.text('Main 4K'), findsOneWidget);
+    expect(find.text('Side Monitor'), findsOneWidget);
+
+    // 1. Undecodable frame does NOT mount Texture and triggers forceIdr.
+    fakeHost.framesCtrl.add(
+      EncodedVideoFrame(
+        flags: EncodedVideoFrame.flagIdr,
+        width: 1920,
+        height: 1080,
+        tsMs: 10,
+        nalBytes: Uint8List.fromList([0, 0, 0, 1, 0x65, 1, 2]),
+      ),
+    );
+    await tester.pump(const Duration(milliseconds: 80));
+    expect(find.byType(Texture), findsNothing);
+    expect(fakeHost.forceIdrUpdates, greaterThanOrEqualTo(1));
+
+    // 2. Decodable IDR mounts Texture.
+    fakeViewer.nextDecodeOk = true;
+    fakeHost.framesCtrl.add(
+      EncodedVideoFrame(
+        flags: EncodedVideoFrame.flagIdr,
+        width: 1920,
+        height: 1080,
+        tsMs: 30,
+        nalBytes: Uint8List.fromList([0, 0, 0, 1, 0x65, 3, 4]),
+      ),
+    );
+    await tester.pump(const Duration(milliseconds: 80));
+    expect(find.byType(Texture), findsOneWidget);
+
+    // 3. Right mouse press -> frame update -> release preserves right button & displayId=2.
+    final texCenter = tester.getCenter(find.byType(Texture));
+    final gesture = await tester.createGesture(
+      kind: gestures.PointerDeviceKind.mouse,
+      buttons: gestures.kSecondaryMouseButton,
+    );
+    await gesture.down(texCenter);
+    await tester.pump(const Duration(milliseconds: 20));
+    fakeHost.framesCtrl.add(
+      EncodedVideoFrame(
+        flags: 0,
+        width: 1920,
+        height: 1080,
+        tsMs: 50,
+        nalBytes: Uint8List.fromList([0, 0, 0, 1, 0x41, 5]),
+      ),
+    );
+    await tester.pump(const Duration(milliseconds: 30));
+    await gesture.up();
+    await tester.pump(const Duration(milliseconds: 30));
+
+    final btnEvents = fakeHost.injected.whereType<PointerButtonEvent>().toList();
+    expect(btnEvents.length, 2);
+    expect(btnEvents[0].displayId, 2);
+    expect(btnEvents[0].button, ScreenPointerButton.right);
+    expect(btnEvents[0].down, isTrue);
+    expect(btnEvents[1].displayId, 2);
+    expect(btnEvents[1].button, ScreenPointerButton.right);
+    expect(btnEvents[1].down, isFalse);
+
+    // 4. Scroll wheel 120px -> normalized to -1.0 notch.
+    final pointer = TestPointer(9, gestures.PointerDeviceKind.mouse);
+    pointer.hover(texCenter);
+    await tester.sendEventToBinding(pointer.scroll(const Offset(60, 120)));
+    await tester.pump(const Duration(milliseconds: 30));
+    final scrollEv = fakeHost.injected.whereType<PointerScrollEvent>().single;
+    expect(scrollEv.displayId, 2);
+    expect(scrollEv.dx, closeTo(0.5, 0.01));
+    expect(scrollEv.dy, closeTo(-1.0, 0.01));
+
+    // 5. Direct Unicode text submit injects UnicodeTextEvent.
+    await tester.enterText(find.byType(TextField), '你好远程桌面');
+    await tester.testTextInput.receiveAction(TextInputAction.done);
+    await tester.pump(const Duration(milliseconds: 40));
+    final textEv = fakeHost.injected.whereType<UnicodeTextEvent>().single;
+    expect(textEv.text, '你好远程桌面');
+
+    await tester.pumpWidget(const SizedBox.shrink());
+    await tester.pump(const Duration(milliseconds: 50));
+    ctrl.dispose();
+    unawaited(clientPeer.close());
+    unawaited(serverPeer?.close() ?? Future.value());
+    unawaited(serverSub.cancel());
+    screenHostService.dispose();
+    unawaited(clientNode.close());
+    unawaited(hostNode.close());
+    await tester.pump(const Duration(seconds: 2));
+  });
+
+  testWidgets(
+    'LinkScreenView bidirectional clipboard syncs remote mouse/key copy to Linux and Linux copy to remote paste',
+    (tester) async {
+      await tester.binding.setSurfaceSize(const Size(1650, 850));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      var localClipboard = 'initial-linux-clip';
+      final messenger =
+          TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
+      messenger.setMockMethodCallHandler(SystemChannels.platform, (call) async {
+        switch (call.method) {
+          case 'Clipboard.getData':
+            return <String, Object?>{'text': localClipboard};
+          case 'Clipboard.setData':
+            final args = call.arguments as Map<Object?, Object?>?;
+            localClipboard = (args?['text'] as String?) ?? '';
+            return null;
+          default:
+            return null;
+        }
+      });
+      addTearDown(() {
+        messenger.setMockMethodCallHandler(SystemChannels.platform, null);
+      });
+
+      final net = MemoryLinkNetwork();
+      final hostNode = net.node('host-clip');
+      final clientNode = net.node('client-clip');
+
+      final fakeHost = _FakeScreenHost()..clipboardText = 'stale-win-clip';
+      final screenHostService = ScreenHostService(
+        host: fakeHost,
+        virtualDisplayIdleDisableDelay: Duration.zero,
+      )..configure(allowView: true, allowControl: true);
+
+      LinkPeer? serverPeer;
+      final serverSub = hostNode.incoming.listen((conn) async {
+        serverPeer = await LinkPeer.accept(
+          conn,
+          onRequest: (method, params) async => switch (method) {
+            LinkMethods.screenClipboardRead => <String, Object?>{
+              'text': await screenHostService.readClipboard(),
+            },
+            LinkMethods.screenClipboardWrite => <String, Object?>{
+              'ok': await screenHostService.writeClipboard(
+                params['text'] as String? ?? '',
+                paste: params['paste'] == true,
+              ),
+            },
+            _ => throw LinkRemoteException('unknown', method),
+          },
+          onChannel: (method, params, channel) =>
+              screenHostService.handleChannel(
+                serverPeer!,
+                'BaoLink',
+                params,
+                channel,
+              ),
+        );
+      });
+
+      LinkPeer? connectedClient;
+      unawaited(() async {
+        final c = await clientNode.connect(const LinkAddress('host-clip'));
+        connectedClient = await LinkPeer.connect(c);
+      }());
+      await tester.pump(const Duration(milliseconds: 60));
+      final clientPeer = connectedClient!;
+
+      final ctrl = _TestLinkClientController(clientPeer);
+      final fakeViewer = _FakeScreenViewer();
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: SizedBox(
+              width: 1600,
+              height: 800,
+              child: LinkScreenView(
+                controller: ctrl,
+                viewerFactory: () => fakeViewer,
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pump(const Duration(milliseconds: 80));
+
+      fakeHost.framesCtrl.add(
+        EncodedVideoFrame(
+          flags: EncodedVideoFrame.flagIdr,
+          width: 1920,
+          height: 1080,
+          tsMs: 10,
+          nalBytes: Uint8List.fromList([0, 0, 0, 1, 0x65, 1, 2]),
+        ),
+      );
+      await tester.pump(const Duration(milliseconds: 80));
+      expect(find.byType(Texture), findsOneWidget);
+
+      // 1. Initial local Linux clipboard is synced to remote without clobbering Linux.
+      expect(localClipboard, 'initial-linux-clip');
+      expect(fakeHost.clipboardText, 'initial-linux-clip');
+
+      // 2. Clicking "复制" inside the remote Windows desktop (mouse pointer up)
+      //    automatically pulls the updated remote clipboard to Linux!
+      final texCenter = tester.getCenter(find.byType(Texture));
+      fakeHost.clipboardText = '远程桌面右键复制的文字';
+      await tester.tapAt(texCenter);
+      await tester.pump(const Duration(milliseconds: 120));
+      await tester.pump(const Duration(milliseconds: 20));
+      expect(localClipboard, '远程桌面右键复制的文字');
+      expect(find.text('已同步远端剪贴板'), findsOneWidget);
+
+      // 3. Toolbar '复制' chip triggers ShortcutEvent(copy) and pulls remote clipboard.
+      fakeHost.clipboardText = '工具栏复制的新内容';
+      await tester.tap(find.text('复制'));
+      await tester.pump(const Duration(milliseconds: 120));
+      await tester.pump(const Duration(milliseconds: 20));
+      expect(
+        fakeHost.injected.whereType<ShortcutEvent>().any(
+          (e) => e.shortcut == ScreenShortcut.copy,
+        ),
+        isTrue,
+      );
+      expect(localClipboard, '工具栏复制的新内容');
+
+      // 4. Delayed/background remote copy syncs automatically via periodic poll.
+      fakeHost.clipboardText = '远端后台终端复制输出';
+      await tester.pump(const Duration(milliseconds: 1100));
+      expect(localClipboard, '远端后台终端复制输出');
+
+      // 5. Copying new text on Linux and pressing Ctrl+V syncs to remote BEFORE paste.
+      fakeHost.injected.clear();
+      localClipboard = '从Linux外部复制的代码';
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.controlLeft);
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.keyV);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.keyV);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.controlLeft);
+      await tester.pump(const Duration(milliseconds: 60));
+      expect(fakeHost.clipboardText, '从Linux外部复制的代码');
+      expect(fakeHost.writtenClipboards.last, '从Linux外部复制的代码');
+      expect(
+        fakeHost.injected.whereType<ShortcutEvent>().any(
+          (e) => e.shortcut == ScreenShortcut.paste,
+        ),
+        isTrue,
+      );
+
+      // 6. Copying a non-text file/image inside Windows (empty CF_UNICODETEXT)
+      //    does NOT wipe Linux clipboard and is NOT overwritten on next paste.
+      final writesBeforeFileCopy = fakeHost.writtenClipboards.length;
+      fakeHost.clipboardText = '';
+      await tester.pump(const Duration(milliseconds: 1100));
+      expect(localClipboard, '从Linux外部复制的代码');
+
+      fakeHost.injected.clear();
+      await tester.tap(find.text('粘贴'));
+      await tester.pump(const Duration(milliseconds: 60));
+      expect(fakeHost.writtenClipboards.length, writesBeforeFileCopy);
+      expect(
+        fakeHost.injected.whereType<ShortcutEvent>().any(
+          (e) => e.shortcut == ScreenShortcut.paste,
+        ),
+        isTrue,
+      );
+
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump(const Duration(milliseconds: 50));
+      ctrl.dispose();
+      unawaited(clientPeer.close());
+      unawaited(serverPeer?.close() ?? Future.value());
+      unawaited(serverSub.cancel());
+      screenHostService.dispose();
+      unawaited(clientNode.close());
+      unawaited(hostNode.close());
+      await tester.pump(const Duration(seconds: 2));
+    },
+  );
+
+  testWidgets(
+    'LinkScreenView WeChat guard blocks exposed WeChat clicks/keys, allows overlapping front windows, and toggles off/on',
+    (tester) async {
+      await tester.binding.setSurfaceSize(const Size(1650, 850));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+
+      final net = MemoryLinkNetwork();
+      final hostNode = net.node('host-wx');
+      final clientNode = net.node('client-wx');
+
+      final fakeHost = _FakeScreenHost();
+      final screenHostService = ScreenHostService(
+        host: fakeHost,
+        virtualDisplayIdleDisableDelay: Duration.zero,
+      )..configure(allowView: true, allowControl: true);
+
+      LinkPeer? serverPeer;
+      final serverSub = hostNode.incoming.listen((conn) async {
+        serverPeer = await LinkPeer.accept(
+          conn,
+          onChannel: (method, params, channel) =>
+              screenHostService.handleChannel(
+                serverPeer!,
+                'BaoLink',
+                params,
+                channel,
+              ),
+        );
+      });
+
+      LinkPeer? connectedClient;
+      unawaited(() async {
+        final c = await clientNode.connect(const LinkAddress('host-wx'));
+        connectedClient = await LinkPeer.connect(c);
+      }());
+      await tester.pump(const Duration(milliseconds: 60));
+      final clientPeer = connectedClient!;
+
+      final ctrl = _TestLinkClientController(clientPeer);
+      final fakeViewer = _FakeScreenViewer();
+      final guardCtrl = StreamController<WeChatGuardSnapshot>.broadcast();
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: SizedBox(
+              width: 1600,
+              height: 800,
+              child: LinkScreenView(
+                controller: ctrl,
+                viewerFactory: () => fakeViewer,
+                enableWeChatBoundsServer: false,
+                wechatGuardStream: guardCtrl.stream,
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pump(const Duration(milliseconds: 80));
+
+      fakeHost.framesCtrl.add(
+        EncodedVideoFrame(
+          flags: EncodedVideoFrame.flagIdr,
+          width: 1920,
+          height: 1080,
+          tsMs: 10,
+          nalBytes: Uint8List.fromList([0, 0, 0, 1, 0x65, 1, 2]),
+        ),
+      );
+      await tester.pump(const Duration(milliseconds: 80));
+      expect(find.byType(Texture), findsOneWidget);
+      expect(find.text('微信防误触: 开'), findsOneWidget);
+
+      // Feed a live Z-order snapshot:
+      // - Top layer: Chrome/Editor standing in front on left side (0.05..0.40, 0.10..0.90)
+      // - Behind it: WeChat window spanning (0.20..0.80, 0.15..0.85)
+      final snap = WeChatGuardSnapshot.tryParseJsonLine(
+        '{"v":1,"fg":true,"mons":[{"p":true,"w":1920,"h":1080,"layers":['
+        '{"wx":false,"l":0.05,"t":0.10,"r":0.40,"b":0.90},'
+        '{"wx":true,"l":0.20,"t":0.15,"r":0.80,"b":0.85}'
+        ']}]}',
+      )!;
+      guardCtrl.add(snap);
+      await tester.pump(const Duration(milliseconds: 20));
+
+      final texRect = tester.getRect(find.byType(Texture));
+
+      // 1. Clicking exposed WeChat region (nx=0.60, ny=0.50) is BLOCKED (0 events sent!).
+      fakeHost.injected.clear();
+      await tester.tapAt(
+        Offset(
+          texRect.left + texRect.width * 0.60,
+          texRect.top + texRect.height * 0.50,
+        ),
+      );
+      await tester.pump(const Duration(milliseconds: 30));
+      expect(fakeHost.injected.whereType<PointerButtonEvent>(), isEmpty);
+      // Center overlay reminder is shown; duplicate top-right toolbar notice is NOT shown!
+      expect(
+        find.text('已拦截微信窗口操作（防踢线保护中，可点顶部「微信防误触」临时关闭）'),
+        findsOneWidget,
+      );
+      expect(
+        find.text('已拦截微信窗口点击（防踢线保护中，可点「微信防误触」临时关闭）'),
+        findsNothing,
+      );
+
+      // 2. Clicking non-WeChat window standing IN FRONT of WeChat (nx=0.25, ny=0.50) IS ALLOWED!
+      fakeHost.injected.clear();
+      await tester.tapAt(
+        Offset(
+          texRect.left + texRect.width * 0.25,
+          texRect.top + texRect.height * 0.50,
+        ),
+      );
+      await tester.pump(const Duration(milliseconds: 30));
+      expect(fakeHost.injected.whereType<PointerButtonEvent>().length, 2);
+
+      // 3. Because fg=true (WeChat is foreground), keyboard input is BLOCKED!
+      fakeHost.injected.clear();
+      await tester.sendKeyDownEvent(LogicalKeyboardKey.keyA);
+      await tester.sendKeyUpEvent(LogicalKeyboardKey.keyA);
+      await tester.pump(const Duration(milliseconds: 30));
+      expect(fakeHost.injected.whereType<KeyCodeEvent>(), isEmpty);
+
+      // 4. Toggling toolbar '微信防误触: 开' -> '微信防误触: 关' temporarily allows clicking WeChat.
+      await tester.tap(find.text('微信防误触: 开'));
+      await tester.pump(const Duration(milliseconds: 30));
+      expect(find.text('微信防误触: 关'), findsOneWidget);
+
+      fakeHost.injected.clear();
+      await tester.tapAt(
+        Offset(
+          texRect.left + texRect.width * 0.60,
+          texRect.top + texRect.height * 0.50,
+        ),
+      );
+      await tester.pump(const Duration(milliseconds: 30));
+      expect(fakeHost.injected.whereType<PointerButtonEvent>().length, 2);
+
+      await guardCtrl.close();
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump(const Duration(milliseconds: 50));
+      ctrl.dispose();
+      unawaited(clientPeer.close());
+      unawaited(serverPeer?.close() ?? Future.value());
+      unawaited(serverSub.cancel());
+      screenHostService.dispose();
+      unawaited(clientNode.close());
+      unawaited(hostNode.close());
+      await tester.pump(const Duration(seconds: 2));
+    },
+  );
+
+  testWidgets(
+    'LinkConnectionBar displays inline Gemini quota after path/RTT and renders top-right settings gear',
+    (tester) async {
+      final parsed = LinkClientController.formatRemoteQuotaSummary({
+        'provider': 'Antigravity',
+        'accounts': [
+          {
+            'name': 'ym***@gmail.com',
+            'current': true,
+            'windows': [
+              {'name': 'Gemini', 'minutes': 300, 'left': 87},
+            ],
+          },
+        ],
+      });
+      expect(parsed?.isGemini, isTrue);
+      expect(parsed?.text, 'Gemini 5h 87%');
+
+      final net = MemoryLinkNetwork();
+      final clientNode = net.node('bar-client');
+      final hostNode = net.node('bar-host');
+      final serverSub = hostNode.incoming.listen((conn) async {
+        await LinkPeer.accept(conn);
+      });
+      LinkPeer? connectedClient;
+      unawaited(() async {
+        final c = await clientNode.connect(const LinkAddress('bar-host'));
+        connectedClient = await LinkPeer.connect(c);
+      }());
+      await tester.pump(const Duration(milliseconds: 50));
+
+      final ctrl = _HeaderTestController(connectedClient!);
+      ctrl.ingestSessionPayload({
+        'session': 's-gemini',
+        'choices': [
+          {'kind': 'model', 'selected': 'gemini-4-carbon'},
+        ],
+        'quota': {
+          'provider': 'Antigravity',
+          'accounts': [
+            {
+              'current': true,
+              'windows': [
+                {'name': 'Gemini', 'minutes': 300, 'left': 87},
+              ],
+            },
+          ],
+        },
+      });
+
+      var openedSettings = 0;
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: LinkConnectionBar(
+              controller: ctrl,
+              onOpenSettings: () => openedSettings++,
+            ),
+          ),
+        ),
+      );
+      await tester.pump();
+
+      expect(
+        find.textContaining(
+          'DESKTOP-7B4CSO4 (Windows 11 Home)  ·  P2P 加密直连 · 13 ms  ·  Gemini 5h 87%',
+        ),
+        findsOneWidget,
+      );
+
+      final gearFinder = find.byTooltip('设置');
+      expect(gearFinder, findsOneWidget);
+      await tester.tap(gearFinder);
+      await tester.pump();
+      expect(openedSettings, 1);
+
+      await tester.pumpWidget(const SizedBox.shrink());
+      ctrl.dispose();
+      unawaited(connectedClient!.close());
+      unawaited(serverSub.cancel());
+      unawaited(clientNode.close());
+      unawaited(hostNode.close());
+      await tester.pump(const Duration(milliseconds: 50));
+    },
+  );
+}
+
+class _HeaderTestController extends LinkClientController {
+  _HeaderTestController(this._testPeer) : super(enableLanDiscovery: false);
+
+  final LinkPeer _testPeer;
+  final PairedDesktop _desktop = PairedDesktop(
+    key: Uint8List(32),
+    name: 'DESKTOP-7B4CSO4',
+    kind: 'windows',
+    system: 'Windows 11 Home',
+    laptop: false,
+    relays: const [],
+    addrs: const [],
+    direct: true,
+    pairedAt: DateTime.fromMillisecondsSinceEpoch(0),
+    lastSeen: DateTime.fromMillisecondsSinceEpoch(0),
+  );
+
+  @override
+  LinkPeer? get peer => _testPeer;
+
+  @override
+  PairedDesktop? get activeDesktop => _desktop;
+
+  @override
+  LinkClientPhase get phase => LinkClientPhase.connected;
+
+  @override
+  LinkPath get currentPath =>
+      const LinkPath(LinkPathKind.direct, rtt: Duration(milliseconds: 13));
+}

@@ -362,7 +362,9 @@ class ChatComposerState extends State<ChatComposer>
   /// The local project's root for rebasing relative file/code tags across
   /// projects; null on a remote host (whose paths are not this machine's).
   String? get _localRoot =>
-      widget.hostFiles == null ? widget.session.root : null;
+      (widget.hostFiles == null && !widget.session.uploadsClientFiles)
+      ? widget.session.root
+      : null;
 
   /// Enriches a copy of this composer's text with the images it refers to
   /// and its local project root, so pasting into another composer keeps them
@@ -550,7 +552,23 @@ class ChatComposerState extends State<ChatComposer>
       for (final (index, file) in files.indexed)
         images[index] == null ? file : null,
     ];
-    if (here && widget.hostFiles != null && paths.nonNulls.isNotEmpty) {
+    List<List<String>?>? uploadedByIndex;
+    if (here && widget.session.uploadsClientFiles && paths.nonNulls.isNotEmpty) {
+      final nonNullEntries = <(int, ComposerFile)>[
+        for (final (index, item) in paths.indexed)
+          if (item != null) (index, item),
+      ];
+      final uploaded = await _uploadToRemoteHost([
+        for (final (_, item) in nonNullEntries) item,
+      ]);
+      if (!mounted) return;
+      uploadedByIndex = [for (final _ in files) null];
+      if (uploaded != null) {
+        for (var k = 0; k < nonNullEntries.length && k < uploaded.length; k++) {
+          uploadedByIndex[nonNullEntries[k].$1] = uploaded[k];
+        }
+      }
+    } else if (here && widget.hostFiles != null && paths.nonNulls.isNotEmpty) {
       final copies = await _copyToHost(paths.nonNulls.toList());
       if (!mounted) return;
       final copied = copies?.iterator;
@@ -564,7 +582,10 @@ class ChatComposerState extends State<ChatComposer>
       for (final (index, file) in files.indexed)
         if (images[index] case final image?)
           ComposerImageEmbed.of(image.number!)
-        else if (paths[index] case final path?)
+        else if (uploadedByIndex != null) ...[
+          for (final remotePath in uploadedByIndex[index] ?? const <String>[])
+            ComposerTokenEmbed.file(displayPath(remotePath, root)),
+        ] else if (paths[index] case final path?)
           ComposerTokenEmbed.file(
             displayPath(path.path, root),
             directory: file.directory,
@@ -585,6 +606,37 @@ class ChatComposerState extends State<ChatComposer>
         (transfer) => RemoteDrops.copy(
           widget.hostFiles!,
           files,
+          onProgress: transfer.onProgress,
+          onFile: transfer.onFile,
+          cancel: transfer.cancel,
+        ),
+        cancellable: true,
+      );
+    } on TransferCancelledException {
+      return null;
+    } on Object catch (error) {
+      notifications?.notify(
+        IdeSeverity.error,
+        l10n.composerCopyToHostFailed('$error'),
+      );
+      return null;
+    }
+  }
+
+  Future<List<List<String>>?> _uploadToRemoteHost(
+    List<ComposerFile> files,
+  ) async {
+    final notifications = IdeNotificationsScope.maybeOf(context);
+    final l10n = context.l10n;
+    try {
+      return await withTransferProgress(
+        context,
+        l10n.explorerUploading,
+        (transfer) => widget.session.uploadClientFiles(
+          [
+            for (final file in files)
+              (path: file.path, directory: file.directory),
+          ],
           onProgress: transfer.onProgress,
           onFile: transfer.onFile,
           cancel: transfer.cancel,
@@ -1593,13 +1645,20 @@ class ChatComposerState extends State<ChatComposer>
     try {
       final String polished;
       try {
-        polished = await polishComposerText(
-          asked,
-          reply: widget.session.lastTurnReply,
-          model: widget.session.selected(KernelChoiceKind.model),
-          location: widget.session.kernelContext.cwd,
-          cancel: cancel.future,
-        );
+        if (widget.session.polishesRemotely) {
+          polished = await widget.session.polishPrompt(
+            before,
+            cancel: cancel.future,
+          );
+        } else {
+          polished = await polishComposerText(
+            asked,
+            reply: widget.session.lastTurnReply,
+            model: widget.session.selected(KernelChoiceKind.model),
+            location: widget.session.kernelContext.cwd,
+            cancel: cancel.future,
+          );
+        }
       } on ClaudeHaikuCancelled {
         return;
       } on ComposerPolishException catch (error) {

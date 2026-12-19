@@ -208,3 +208,34 @@ FlValue* clipboard_image_file_value(const char* path) {
   g_free(buffer);
   return map;
 }
+
+gboolean clipboard_write_image(const guint8* bytes, size_t length) {
+  if (bytes == nullptr || length == 0) return FALSE;
+  GdkPixbufLoader* loader = gdk_pixbuf_loader_new();
+  GError* error = nullptr;
+  if (!gdk_pixbuf_loader_write(loader, bytes, (gsize)length, &error)) {
+    g_clear_error(&error);
+    gdk_pixbuf_loader_close(loader, nullptr);
+    g_object_unref(loader);
+    return FALSE;
+  }
+  if (!gdk_pixbuf_loader_close(loader, &error)) {
+    g_clear_error(&error);
+    g_object_unref(loader);
+    return FALSE;
+  }
+  GdkPixbuf* pixbuf = gdk_pixbuf_loader_get_pixbuf(loader);
+  if (pixbuf == nullptr) {
+    g_object_unref(loader);
+    return FALSE;
+  }
+  g_object_ref(pixbuf);
+  g_object_unref(loader);
+
+  snapshot_clear();
+  GtkClipboard* clipboard = gtk_clipboard_get(GDK_SELECTION_CLIPBOARD);
+  gtk_clipboard_set_image(clipboard, pixbuf);
+  gtk_clipboard_set_can_store(clipboard, nullptr, 0);
+  g_object_unref(pixbuf);
+  return TRUE;
+}

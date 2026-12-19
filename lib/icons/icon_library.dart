@@ -149,6 +149,27 @@ class IconLibrary extends ChangeNotifier {
     notifyListeners();
   }
 
+  /// Stores a remote host's icon bytes under its original [id] if missing.
+  Future<void> putBytesIfMissing(String id, Uint8List bytes) async {
+    await load();
+    if (this[id] != null || bytes.isEmpty || bytes.length > maxBytes) return;
+    final format = _sniff(bytes);
+    final kind = switch (format) {
+      _Format.gif => IconImageKind.gif,
+      _Format.svg => IconImageKind.svg,
+      _ => IconImageKind.png,
+    };
+    await storage.write('$id.${kind.name}', bytes);
+    final lum = switch (kind) {
+      IconImageKind.png => await _pictureLuminance(bytes),
+      IconImageKind.svg => await _svgLuminance(bytes),
+      IconImageKind.gif => null,
+    };
+    _images.insert(0, IconImage(id: id, kind: kind, name: '', bytes: bytes, luminance: lum));
+    _writeIndex();
+    notifyListeners();
+  }
+
   /// Uploads the file at [path].
   Future<IconImage> addFile(String path) async {
     final size = await storage.userFileSize(path);

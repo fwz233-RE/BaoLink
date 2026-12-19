@@ -355,6 +355,23 @@ abstract interface class RevertsChanges {
   void revertChanges({required String sinceTurn});
 }
 
+/// Polishes a draft prompt on the remote host (`LinkMethods.polishPrompt`).
+abstract interface class PolishesPrompts {
+  Future<String> polishPrompt(String content, {Future<void>? cancel});
+}
+
+/// Uploads local files/folders from the client machine to a readable drop path
+/// on the remote host (`LinkMethods.uploadPieces`), returning the remote paths
+/// corresponding to each input item.
+abstract interface class UploadsClientFiles {
+  Future<List<List<String>>> uploadClientFiles(
+    List<({String path, bool directory})> items, {
+    void Function(int done, int total)? onProgress,
+    void Function(int read, int size)? onFile,
+    Future<void>? cancel,
+  });
+}
+
 /// Told of each file the agent (or one of its subagents) edits as it edits
 /// it: what the review of its changes keeps.
 abstract interface class EditWatch {

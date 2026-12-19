@@ -5,6 +5,7 @@ import 'package:flutter/foundation.dart';
 import 'package:path/path.dart' as p;
 
 import '../kernel/agent_kernel.dart';
+import '../link_client/link_agent_kernel.dart' show ManagesRemoteChanges;
 import '../kernel/kernel_event.dart';
 import '../kernel/kernel_registry.dart';
 import '../kernel/kernel_types.dart';
@@ -167,7 +168,8 @@ class ChatSession extends ChangeNotifier implements ChatFeed {
   /// Whether its messages sent while the agent works show where they
   /// were sent ([KernelWorkspace.queuedInPlace]).
   bool get _queuedInPlace =>
-      kernelContext.workspace?.call()?.queuedInPlace ?? false;
+      kernels.firstOrNull?.id != 'baolink-remote' &&
+      (kernelContext.workspace?.call()?.queuedInPlace ?? false);
 
   /// Kernels this session may switch to before its first message.
   final List<KernelDescriptor> kernels;
@@ -790,6 +792,30 @@ class ChatSession extends ChangeNotifier implements ChatFeed {
 
   ((Transcript, int, int), PlanItem?)? _awaitingPlan;
 
+  /// Whether prompt polishing runs on the remote host via the kernel.
+  bool get polishesRemotely => _kernel is PolishesPrompts;
+
+  /// Polishes [content] on the remote host.
+  Future<String> polishPrompt(String content, {Future<void>? cancel}) =>
+      (_kernel as PolishesPrompts).polishPrompt(content, cancel: cancel);
+
+  /// Whether local client files dropped/picked in the composer should be
+  /// uploaded through the kernel (`LinkMethods.uploadPieces`).
+  bool get uploadsClientFiles => _kernel is UploadsClientFiles;
+
+  /// Uploads local client [items] to a readable drop path on the remote host.
+  Future<List<List<String>>> uploadClientFiles(
+    List<({String path, bool directory})> items, {
+    void Function(int done, int total)? onProgress,
+    void Function(int read, int size)? onFile,
+    Future<void>? cancel,
+  }) => (_kernel as UploadsClientFiles).uploadClientFiles(
+    items,
+    onProgress: onProgress,
+    onFile: onFile,
+    cancel: cancel,
+  );
+
   /// Whether the plan awaiting can be started now: not while the turn
   /// that put it is still under way.
   bool get canStartPlan => awaitingPlan != null && !isStreaming;
@@ -932,10 +958,17 @@ class ChatSession extends ChangeNotifier implements ChatFeed {
   /// Moves what the item at [index] runs (a command, a subagent) to the
   /// background, so the turn goes on; null unless the kernel reports it
   /// running in the foreground.
+  String? _toolIdAt(int index) {
+    if (index < 0 || index >= _transcript.length) return null;
+    return switch (_transcript.itemAt(index)) {
+      AgentItem(:final id?) when id.isNotEmpty => id,
+      _ => _transcript.idAt(index),
+    };
+  }
+
   @override
-  VoidCallback? moveToBackgroundAt(int index) => index < _transcript.length
-      ? moveToBackgroundOf(_transcript.idAt(index))
-      : null;
+  VoidCallback? moveToBackgroundAt(int index) =>
+      moveToBackgroundOf(_toolIdAt(index));
 
   /// As [moveToBackgroundAt], for what the tool call [id] runs, wherever it
   /// shows (e.g. in a subagent).
@@ -1000,8 +1033,7 @@ class ChatSession extends ChangeNotifier implements ChatFeed {
 
   /// Stops the subagent at [index]; null unless it runs as a task.
   @override
-  VoidCallback? stopAt(int index) =>
-      index < _transcript.length ? stopOf(_transcript.idAt(index)) : null;
+  VoidCallback? stopAt(int index) => stopOf(_toolIdAt(index));
 
   /// Stops what the tool call [id] runs, e.g. a subagent; null unless it
   /// runs as a task the kernel can stop.
@@ -1062,6 +1094,7 @@ class ChatSession extends ChangeNotifier implements ChatFeed {
   /// absolute paths where the project is known: as the review of the
   /// project has them, else as the kernel reported them.
   List<FileChange> get fileChanges {
+    if (_kernel case final ManagesRemoteChanges remote) return remote.remoteFileChanges;
     if (_activeReview case final review?) return review.changes;
     return _cached(#fileChanges, () {
       final byPath = <String, FileChange>{};
@@ -1155,6 +1188,11 @@ class ChatSession extends ChangeNotifier implements ChatFeed {
   }
 
   void keepAllChanges() {
+    if (_kernel case final ManagesRemoteChanges remote) {
+      unawaited(remote.keepRemoteChanges());
+      notifyListeners();
+      return;
+    }
     _keptSeq = _transcript.lastSeq;
     _keptPaths.clear();
     if (_activeReview case final review?) unawaited(review.keepAll());
@@ -1171,6 +1209,10 @@ class ChatSession extends ChangeNotifier implements ChatFeed {
 
   /// Keeps the changes to [changes]' files: they are no longer listed.
   void keepChanges(List<FileChange> changes) {
+    if (_kernel case final ManagesRemoteChanges remote) {
+      unawaited(remote.keepRemoteChanges([for (final change in changes) change.path]));
+      return;
+    }
     if (_activeReview case final review?) {
       unawaited(review.keep([for (final change in changes) change.path]));
       return;
@@ -1184,6 +1226,10 @@ class ChatSession extends ChangeNotifier implements ChatFeed {
 
   /// Puts the pending changes back; null when there is no way to.
   VoidCallback? get undoAllChanges {
+    if (_kernel case final ManagesRemoteChanges remote) {
+      if (remote.remoteFileChanges.isEmpty) return null;
+      return () => unawaited(remote.undoRemoteChanges());
+    }
     if (_activeReview case final review?) {
       if (!review.changes.any((change) => change.tracked)) return null;
       return () => unawaited(review.undoAll());
@@ -1199,17 +1245,28 @@ class ChatSession extends ChangeNotifier implements ChatFeed {
 
   /// Puts [changes]' files back; null when files cannot be undone one by
   /// one (no review of the project).
-  ValueChanged<List<FileChange>>? get undoChanges => switch (_activeReview) {
-    final review? => (changes) => unawaited(
-      review.undo([for (final change in changes) change.path]),
-    ),
-    null => null,
-  };
+  ValueChanged<List<FileChange>>? get undoChanges {
+    if (_kernel case final ManagesRemoteChanges remote) {
+      return (changes) => unawaited(
+        remote.undoRemoteChanges([for (final change in changes) change.path]),
+      );
+    }
+    return switch (_activeReview) {
+      final review? => (changes) => unawaited(
+        review.undo([for (final change in changes) change.path]),
+      ),
+      null => null,
+    };
+  }
 
   /// Reads the text of [change]'s file before the agent changed it, for a
   /// diff; null when it is not known.
-  Future<String> Function()? originalOf(FileChange change) =>
-      _activeReview?.original(change.path);
+  Future<String> Function()? originalOf(FileChange change) {
+    if (_kernel case final ManagesRemoteChanges remote) {
+      return () async => (await remote.readRemoteOriginal(change.path)) ?? '';
+    }
+    return _activeReview?.original(change.path);
+  }
 
   /// The review of the agent's changes while it holds (the editor keeps
   /// and undoes them part by part with it); null without one.
@@ -1339,10 +1396,10 @@ class ChatSession extends ChangeNotifier implements ChatFeed {
       id: newTurnId(),
       // Pastes too long to send, kept in files the agent reads; a remote
       // project's agent cannot, and is sent them.
-      text: switch (kernelContext.cwd) {
-        final cwd? when RemoteLocation.isRemote(cwd) => message.text.trim(),
-        _ => PasteStore.offload(message.text.trim()),
-      },
+      text: (_kernel is ManagesRemoteChanges ||
+              RemoteLocation.isRemote(kernelContext.cwd ?? ''))
+          ? message.text.trim()
+          : PasteStore.offload(message.text.trim()),
       mentions: message.mentions,
       images: acceptsImages ? message.images : const [],
       now: now,
@@ -1368,7 +1425,9 @@ class ChatSession extends ChangeNotifier implements ChatFeed {
   /// look for one on the disk (#1129). None for a remote project's, which
   /// cannot read this machine's files.
   String? _imageFilesNote(List<ImageAttachment> images) {
-    if (images.isEmpty || RemoteLocation.isRemote(kernelContext.cwd ?? '')) {
+    if (images.isEmpty ||
+        _kernel is ManagesRemoteChanges ||
+        RemoteLocation.isRemote(kernelContext.cwd ?? '')) {
       return null;
     }
     final lines = [

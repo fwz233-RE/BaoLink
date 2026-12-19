@@ -497,6 +497,7 @@ static void handle_decode_frame_cb(
     FlBasicMessageChannelResponseHandle* response_handle,
     gpointer user_data) {
   auto* self = BAO_SCREEN_PLUGIN(user_data);
+  uint8_t reply_bytes[5] = {0, 0, 0, 0, 0};
   if (self && self->state && message &&
       fl_value_get_type(message) == FL_VALUE_TYPE_UINT8_LIST) {
     const uint8_t* bytes = fl_value_get_uint8_list(message);
@@ -527,6 +528,9 @@ static void handle_decode_frame_cb(
           }
         }
         if (decoded && w > 0 && h > 0) {
+          reply_bytes[0] = 1;
+          WriteU16LE(reply_bytes + 1, static_cast<uint16_t>(w));
+          WriteU16LE(reply_bytes + 3, static_cast<uint16_t>(h));
           bao_screen_texture_update_frame(viewer->texture, std::move(rgba),
                                           static_cast<uint32_t>(w),
                                           static_cast<uint32_t>(h));
@@ -538,7 +542,8 @@ static void handle_decode_frame_cb(
       }
     }
   }
-  fl_basic_message_channel_respond(channel, response_handle, nullptr, nullptr);
+  g_autoptr(FlValue) reply = fl_value_new_uint8_list(reply_bytes, 5);
+  fl_basic_message_channel_respond(channel, response_handle, reply, nullptr);
 }
 
 static void handle_method_call(BaoScreenPlugin* self,

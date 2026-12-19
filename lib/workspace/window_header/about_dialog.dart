@@ -10,13 +10,16 @@ import '../../update/version.dart';
 const aboutIconAsset = 'assets/branding/app_icon.png';
 
 /// Help → About: what the app is, and which build this is.
-Future<void> showAboutBaoCode(BuildContext context) => showIdeModal<void>(
+Future<void> showAboutBaoLink(BuildContext context) => showIdeModal<void>(
   context,
-  builder: (context) => const _AboutBaoCodeDialog(),
+  builder: (context) => const _AboutBaoLinkDialog(),
 );
 
-class _AboutBaoCodeDialog extends StatelessWidget {
-  const _AboutBaoCodeDialog();
+Future<void> showAboutBaoCode(BuildContext context) =>
+    showAboutBaoLink(context);
+
+class _AboutBaoLinkDialog extends StatelessWidget {
+  const _AboutBaoLinkDialog();
 
   @override
   Widget build(BuildContext context) {
@@ -37,7 +40,7 @@ class _AboutBaoCodeDialog extends StatelessWidget {
               ),
               const SizedBox(width: 10),
               Text(
-                'BaoCode',
+                'BaoLink',
                 style: TextStyle(
                   color: AppColors.textPrimary,
                   fontSize: 15,

@@ -906,6 +906,7 @@ class _MarkdownImageState extends State<MarkdownImage> {
       () => files.onOpen(FileOpenRequest(path)),
       context: context,
       previewing: previewing,
+      copyImage: ChatFileImageCache.readOf(files, path).image,
       onImageRead: (image) => ChatFileImageCache.update(files, path, image),
     );
   }

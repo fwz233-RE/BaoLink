@@ -882,6 +882,18 @@ class WorkspaceBridge {
         return _upload(_filesProject(params), params);
       case LinkMethods.uploadPieces:
         return _uploadPieces(_filesProject(params), params);
+      case LinkMethods.writeFile:
+        return _writeProjectFile(_filesProject(params), params);
+      case LinkMethods.writeFileBytes:
+        return _writeProjectFileBytes(_filesProject(params), params);
+      case LinkMethods.createFile:
+        return _createProjectFile(_filesProject(params), params);
+      case LinkMethods.renameFile:
+        return _renameProjectFile(_filesProject(params), params);
+      case LinkMethods.copyFile:
+        return _copyProjectFile(_filesProject(params), params);
+      case LinkMethods.deleteFile:
+        return _deleteProjectFile(_filesProject(params), params);
       case LinkMethods.extensions:
         return {
           'items': [for (final item in await _extensions()) item.toJson()],
@@ -1670,6 +1682,136 @@ class WorkspaceBridge {
       if (original != null && original.length <= LinkLimits.file)
         'original': original,
     };
+  }
+
+  String _requireProjectPath(Project project, String relPath) {
+    final normalized = relPath.replaceAll(r'\', '/').trim();
+    final full = _fullPath(project, normalized);
+    if (full == null) {
+      throw LinkRemoteException(
+        LinkErrors.accessDenied,
+        'Path outside project: $relPath',
+      );
+    }
+    return full;
+  }
+
+  Never _rethrowIdeFileError(Object error) {
+    if (error is IdeFileExistsException) {
+      throw LinkRemoteException(LinkErrors.exists, error.path);
+    }
+    if (error is IdeFileConflictException) {
+      throw LinkRemoteException(LinkErrors.conflict, error.path);
+    }
+    if (error is IdeFileNotFoundException) {
+      throw LinkRemoteException(LinkErrors.notFound, error.path);
+    }
+    if (error is IdeFileAccessDeniedException) {
+      throw LinkRemoteException(LinkErrors.accessDenied, error.path);
+    }
+    throw error;
+  }
+
+  Future<Map<String, Object?>> _writeProjectFile(
+    Project project,
+    Map<String, Object?> params,
+  ) async {
+    await _reach(project);
+    final (:files, paths: _) = _filesOf(project);
+    final full = _requireProjectPath(project, params['path'] as String? ?? '');
+    final text = params['text'] as String? ?? '';
+    final expected = params['expectedText'] as String?;
+    try {
+      await files.write(full, text, expectedText: expected);
+      return const {'ok': true};
+    } on Object catch (e) {
+      _rethrowIdeFileError(e);
+    }
+  }
+
+  Future<Map<String, Object?>> _writeProjectFileBytes(
+    Project project,
+    Map<String, Object?> params,
+  ) async {
+    await _reach(project);
+    final (:files, paths: _) = _filesOf(project);
+    final full = _requireProjectPath(project, params['path'] as String? ?? '');
+    final raw = params['data'] as String? ?? '';
+    final Uint8List bytes;
+    try {
+      bytes = await _decodeBytesAsync(raw);
+    } on FormatException {
+      throw const LinkRemoteException('bad', 'Not base64');
+    }
+    try {
+      await files.writeBytes(full, bytes);
+      return const {'ok': true};
+    } on Object catch (e) {
+      _rethrowIdeFileError(e);
+    }
+  }
+
+  Future<Map<String, Object?>> _createProjectFile(
+    Project project,
+    Map<String, Object?> params,
+  ) async {
+    await _reach(project);
+    final (:files, paths: _) = _filesOf(project);
+    final full = _requireProjectPath(project, params['path'] as String? ?? '');
+    final isDir = params['directory'] == true;
+    try {
+      await files.create(full, directory: isDir);
+      return const {'ok': true};
+    } on Object catch (e) {
+      _rethrowIdeFileError(e);
+    }
+  }
+
+  Future<Map<String, Object?>> _renameProjectFile(
+    Project project,
+    Map<String, Object?> params,
+  ) async {
+    await _reach(project);
+    final (:files, paths: _) = _filesOf(project);
+    final from = _requireProjectPath(project, params['from'] as String? ?? '');
+    final to = _requireProjectPath(project, params['to'] as String? ?? '');
+    try {
+      await files.rename(from, to);
+      return const {'ok': true};
+    } on Object catch (e) {
+      _rethrowIdeFileError(e);
+    }
+  }
+
+  Future<Map<String, Object?>> _copyProjectFile(
+    Project project,
+    Map<String, Object?> params,
+  ) async {
+    await _reach(project);
+    final (:files, paths: _) = _filesOf(project);
+    final from = _requireProjectPath(project, params['from'] as String? ?? '');
+    final to = _requireProjectPath(project, params['to'] as String? ?? '');
+    try {
+      await files.copy(from, to);
+      return const {'ok': true};
+    } on Object catch (e) {
+      _rethrowIdeFileError(e);
+    }
+  }
+
+  Future<Map<String, Object?>> _deleteProjectFile(
+    Project project,
+    Map<String, Object?> params,
+  ) async {
+    await _reach(project);
+    final (:files, paths: _) = _filesOf(project);
+    final full = _requireProjectPath(project, params['path'] as String? ?? '');
+    try {
+      await files.delete(full);
+      return const {'ok': true};
+    } on Object catch (e) {
+      _rethrowIdeFileError(e);
+    }
   }
 
   /// The skills, servers, plugins and subagents: the user's, and those of

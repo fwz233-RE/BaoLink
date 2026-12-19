@@ -10,7 +10,6 @@ import '../../ide/explorer_excludes.dart';
 import '../../ide/file_encoding.dart';
 import '../../ide/file_service.dart' show TextEncodings;
 import '../../ide/git/commit_message.dart' show CommitMessagePromptSetting;
-import '../../ide/git/git_repository.dart' show GitAutoFetchSetting;
 import '../../ide/terminal/terminal_clipboard.dart'
     show TerminalCopyOnSelection;
 import '../../ide/ide_button.dart';
@@ -86,18 +85,6 @@ class GeneralSettingsPage extends StatelessWidget {
     };
   }
 
-  static String _attributionDetail(
-    BuildContext context,
-    CommitAttribution value,
-  ) {
-    final l10n = context.l10n;
-    return switch (value) {
-      CommitAttribution.baocode => CommitAttribution.baoCodeCommit,
-      CommitAttribution.agent => l10n.generalSettingsAttributionAgentDetail,
-      CommitAttribution.none => l10n.generalSettingsAttributionNoneDetail,
-    };
-  }
-
   static String mainWindowName(BuildContext context, MainWindow value) {
     final l10n = context.l10n;
     return switch (value) {
@@ -106,11 +93,6 @@ class GeneralSettingsPage extends StatelessWidget {
       MainWindow.last => l10n.generalSettingsMainWindowLast,
     };
   }
-
-  void _select(CommitAttribution value) => _write(
-    CommitAttribution.settingKey,
-    value == CommitAttribution.fallback ? null : value.name,
-  );
 
   void _selectMainWindow(MainWindow value) => _write(
     MainWindow.settingKey,
@@ -228,53 +210,6 @@ class GeneralSettingsPage extends StatelessWidget {
     );
   }
 
-  static const _autoFetchChoices = [
-    Duration.zero,
-    Duration(minutes: 1),
-    Duration(minutes: 3),
-    Duration(minutes: 5),
-    Duration(minutes: 10),
-  ];
-
-  static String _autoFetchLabel(BuildContext context, Duration interval) {
-    final l10n = context.l10n;
-    if (interval <= Duration.zero) return l10n.gitAutoFetchOff;
-    if (interval.inSeconds % 60 == 0) {
-      return l10n.gitAutoFetchMinutes(interval.inMinutes);
-    }
-    return l10n.gitAutoFetchSeconds(interval.inSeconds);
-  }
-
-  Widget _gitAutoFetchRow(BuildContext context) {
-    final l10n = context.l10n;
-    final current = GitAutoFetchSetting.parse(
-      settings?[GitAutoFetchSetting.settingKey],
-    );
-    final shown = _autoFetchLabel(context, current);
-    return SettingsRow(
-      label: l10n.gitAutoFetchSetting,
-      description: l10n.gitAutoFetchSettingDescription,
-      trailing: SettingsDropdown(
-        current: shown,
-        semanticLabel: l10n.generalSettingsWindowLabel(
-          l10n.gitAutoFetchSetting,
-          shown,
-        ),
-        entries: () => [
-          for (final choice in _autoFetchChoices)
-            IdeMenuAction(
-              _autoFetchLabel(context, choice),
-              checked: choice == current,
-              onSelected: () => _write(
-                GitAutoFetchSetting.settingKey,
-                GitAutoFetchSetting.setting(choice),
-              ),
-            ),
-        ],
-      ),
-    );
-  }
-
   void _write(String key, Object? value) {
     final settings = this.settings;
     if (settings == null) return;
@@ -341,11 +276,6 @@ class GeneralSettingsPage extends StatelessWidget {
         FileEncodingSettings.autoGuess,
       ]),
       builder: (context, _) {
-        final current = CommitAttribution.parse(
-          settings?[CommitAttribution.settingKey],
-        );
-        final name = attributionName(context, current);
-        final detail = _attributionDetail(context, current);
         final mainWindow = MainWindow.parse(settings?[MainWindow.settingKey]);
         final mainWindowShown = mainWindowName(context, mainWindow);
         return SettingsPage(
@@ -381,32 +311,6 @@ class GeneralSettingsPage extends StatelessWidget {
                           mainWindowName(context, value),
                           checked: value == mainWindow,
                           onSelected: () => _selectMainWindow(value),
-                        ),
-                    ],
-                  ),
-                ),
-                SettingsRow(
-                  label: l10n.generalSettingsCommitAttribution,
-                  description: l10n.generalSettingsCommitAttributionDescription,
-                  below: [
-                    SelectableText(
-                      detail,
-                      style: current == CommitAttribution.baocode
-                          ? SettingsText.path
-                          : SettingsText.description,
-                    ),
-                  ],
-                  trailing: SettingsDropdown(
-                    current: name,
-                    semanticLabel: l10n.generalSettingsCommitAttributionLabel(
-                      name,
-                    ),
-                    entries: () => [
-                      for (final value in CommitAttribution.values)
-                        IdeMenuAction(
-                          attributionName(context, value),
-                          checked: value == current,
-                          onSelected: () => _select(value),
                         ),
                     ],
                   ),
@@ -599,7 +503,6 @@ class GeneralSettingsPage extends StatelessWidget {
                         }
                       },
                     ),
-                    _gitAutoFetchRow(context),
                     Builder(
                       builder: (context) {
                         final currentEncoding = settings != null

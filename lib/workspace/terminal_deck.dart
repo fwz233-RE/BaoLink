@@ -43,7 +43,8 @@ class SessionTerminalTasks implements TerminalTasks {
   List<KernelTask> get tasks => session.terminalTasks;
 
   @override
-  String? commandOf(KernelTask task) => session.commandOf(task.toolUseId);
+  String? commandOf(KernelTask task) =>
+      task.command ?? session.commandOf(task.toolUseId);
 
   @override
   void stop(KernelTask task) => session.stopTask(task);

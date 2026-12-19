@@ -1,11 +1,10 @@
 import 'dart:async';
 import 'dart:convert' show jsonEncode;
-import 'dart:ui' show AppExitResponse, AppExitType;
+import 'dart:ui' show AppExitResponse;
 
 import 'package:flutter/foundation.dart'
-    show kDebugMode, kIsWeb, visibleForTesting;
+    show kIsWeb, visibleForTesting;
 import 'package:flutter/material.dart';
-import 'package:flutter/services.dart' show ServicesBinding;
 import 'package:flutter_localizations/flutter_localizations.dart';
 import 'package:path/path.dart' as p;
 import 'package:bao_editor/textmate/textmate_syntax.dart';
@@ -63,7 +62,6 @@ import 'icons/icon_storage.dart';
 import 'icons/site_icons.dart';
 import 'kernel/claude_code/claude_code_kernel.dart';
 import 'kernel/claude_code/claude_core_setting.dart';
-import 'kernel/claude_code/claude_onboarding.dart';
 import 'kernel/claude_code/claude_path_setting.dart';
 import 'kernel/claude_code/claude_settings_guard.dart';
 import 'kernel/claude_code/forked_runs.dart';
@@ -80,8 +78,12 @@ import 'chat/auto_keep_changes_setting.dart';
 import 'chat/composer/composer_polish.dart' show ComposerPolishSetting;
 import 'kernel/queued_messages.dart';
 import 'keybindings/keybindings_sync.dart';
+import 'kernel/kernel_registry.dart';
 import 'link/link_host.dart';
-import 'link/link_quota.dart';
+import 'link_client/link_agent_kernel.dart';
+import 'link_client/link_client_controller.dart';
+import 'link_client/link_project_host.dart';
+import 'link_client/link_workspace_sync.dart';
 import 'keybindings/keymap.dart';
 import 'keybindings/vscode_import.dart';
 import 'l10n/l10n.dart';
@@ -92,7 +94,6 @@ import 'models/model_icons.dart';
 import 'models/model_providers.dart';
 import 'models/model_runtime.dart';
 import 'models/model_welcome.dart';
-import 'models/secret_store.dart';
 import 'network/network_proxy.dart';
 import 'notifications/attention_host.dart';
 import 'notifications/attention_settings.dart';
@@ -105,14 +106,11 @@ import 'platform/held_keys.dart';
 import 'platform/error_log.dart';
 import 'platform/event_log.dart';
 import 'platform/open_requests.dart';
-import 'platform/shell_command.dart';
 import 'remote/project_host.dart';
 import 'remote/remote_claude.dart';
 import 'remote/remote_location.dart';
-import 'remote/remote_plugin_host.dart' show RemotePluginHost;
 import 'remote/remote_skills.dart';
 import 'remote/ssh_host.dart';
-import 'search/claude_conversation_search.dart';
 import 'search/conversation_search.dart';
 import 'channel/account/account_send.dart';
 import 'channel/account/channel_account.dart';
@@ -124,7 +122,6 @@ import 'settings/app_settings.dart';
 import 'settings/data_dir_startup.dart';
 import 'settings/user_settings.dart';
 import 'sidebar/sidebar_times.dart';
-import 'telemetry/telemetry_platform.dart';
 import 'stash/stash_editor.dart' show StashEditor;
 import 'forge/forge_accounts.dart';
 import 'forge/forge_io_stub.dart'
@@ -146,12 +143,6 @@ import 'theme/ui_zoom.dart';
 import 'theme/window_blur.dart';
 import 'theme/workbench_theme.dart';
 import 'theme/theme_transition.dart';
-import 'update/update_controller.dart';
-import 'update/update_platform.dart';
-import 'update/update_service.dart';
-import 'update/update_settings.dart';
-import 'update/update_store.dart';
-import 'update/version.dart';
 import 'usage/usage_ledger.dart';
 import 'usage/usage_prices.dart';
 import 'usage/usage_storage.dart';
@@ -161,12 +152,10 @@ import 'window/window_host.dart';
 import 'window/window_settings.dart';
 import 'workbench.dart';
 import 'workspace/editor_launcher.dart';
-import 'workspace/agent_title.dart';
 import 'workspace/main_window.dart';
 import 'workspace/pane_widths.dart';
 import 'workspace/preference_store.dart';
 import 'workspace/window_controls.dart';
-import 'workspace/welcome.dart';
 import 'workspace/workspace.dart';
 
 Future<void> main(List<String> arguments) async {
@@ -193,10 +182,8 @@ Future<void> main(List<String> arguments) async {
     );
     watchExit(DataDirectory.current.logsDir);
   }
-  unawaited(reapClaudeProcesses());
-  unawaited(reapLspProcesses());
-  unawaited(reapPtyProcesses());
-  unawaited(reapKernelPluginProcesses());
+  // BaoLink runs as a pure remote-control client: never reap or touch
+  // another BaoCode instance's local processes on the same computer.
   AppBinding.ensureInitialized();
   MemoryBudget.apply();
   if (!kIsWeb) {
@@ -237,35 +224,10 @@ Future<void> main(List<String> arguments) async {
   // Emoji as pictures: fetched into the cache the first run, in the
   // background, through the proxy.
   EmojiSheet.start(EmojiSheetStore.cache());
-  await prepareClaudeOnboarding();
   final locale = AppLocale(storage: files?.argv);
   // The agents to go on once the usage limit resets, kept beside
   // state.json: one due while the app was closed goes on as it opens.
   if (!kIsWeb) {
-    final pluginManager = KernelPluginManager.current =
-        createKernelPluginManager(
-          settings: files?.settings,
-          secrets: SecretStore.instance,
-          bun: BunRuntime.instance,
-          readLocale: () =>
-              (locale.locale ?? AppLocale.systemLocale()).toLanguageTag(),
-          autoCheckRegistry: !kDebugMode,
-        )..remoteBridge = RemotePluginHost.instance;
-    unawaited(
-      pluginManager
-          .initialize()
-          .then((_) async {
-            final providers = ModelProviders.current;
-            final hasLegacy = providers.hasLegacyAgyProvider;
-            await providers.migrateLegacyAgy();
-            await pluginManager.ensureLegacyAntigravityMigrated(
-              hasLegacyProvider: hasLegacy,
-            );
-          })
-          .catchError((Object error, StackTrace stack) {
-            debugPrint('Kernel plugins failed to initialize: $error\n$stack');
-          }),
-    );
     ResumeAfterReset.current = ResumeAfterReset(
       store: PreferenceStore.file(
         p.join(DataDirectory.current.stateDir, ResumeAfterReset.fileName),
@@ -273,25 +235,32 @@ Future<void> main(List<String> arguments) async {
     );
     unawaited(ResumeAfterReset.current.load());
   }
+  final linkClient = LinkClientController.current = LinkClientController();
+  final remoteKernel = LinkAgentKernel.descriptorFor(linkClient);
+  KernelRegistry.use([remoteKernel]);
+  ProjectHost.override = (location) => LinkProjectHost(
+    controller: linkClient,
+    location: location,
+  );
   final workspace = Workspace(
+    kernels: [remoteKernel],
     preferences: kIsWeb
         ? PreferenceStore.file()
         : PreferenceStore.file(null, true),
-    // Beside state.json: written as the user types.
     drafts: kIsWeb
         ? null
         : PreferenceStore.file(
             p.join(DataDirectory.current.stateDir, 'drafts.json'),
             true,
           ),
-    // The data folder's icons/, the upstreams of models' pictures too.
     icons: IconLibrary.current = IconLibrary(storage: IconStorage.directory()),
-    titler: claudeAgentTitle,
     l10n: () =>
         lookupAppLocalizations(locale.locale ?? AppLocale.systemLocale()),
-    // A new user: ~/BaoCode, and the demo conversation there.
-    welcome: kIsWeb ? null : Welcome.io(),
+    welcome: null,
+    defaultGroupsCollapsed: true,
   )..load();
+  LinkWorkspaceSync(controller: linkClient, workspace: workspace);
+  unawaited(linkClient.start());
   // Wire saved SSH servers and the active remote host before any background
   // remote session listing starts during `workspace.load()`, so startup
   // restores never race `WorkbenchState.initState()` and pop 2FA dialogs for
@@ -316,48 +285,16 @@ Future<void> main(List<String> arguments) async {
       .name;
   // Claude Code's skills, agents, commands, rules, servers, hooks and
   // plugins: the Customize view beside the chat, and Settings → Customize.
-  final customizations = CustomizationStore();
   // The phones paired with this computer (Settings → Mobile): listening
   // for them, if they are allowed to connect.
   // The user's bots: agents that chat as a person does, with the phones.
-  final bots = kIsWeb
-      ? null
-      : Bots(
-          workspace: workspace,
-          store: PreferenceStore.file(
-            p.join(DataDirectory.current.botsDir, 'bots.json'),
-          ),
-          chinese:
-              (locale.locale ?? AppLocale.systemLocale()).languageCode == 'zh',
-        );
-  unawaited(bots?.start());
+  final Bots? bots = null;
   // What a key's and a frame's work grows with, for their slow lines.
   FrameWatch.counts[workspace] = () =>
       '${workspace.threads.length} agents, '
       '${workspace.projects.length} projects, '
       '${bots?.bots.length ?? 0} bots';
-  final link = kIsWeb
-      ? null
-      : LinkHost(
-          workspace: workspace,
-          customizations: customizations,
-          bots: bots,
-          quota: LinkQuota(
-            providers: ModelProviders.current,
-            codex: codexService,
-          ),
-        );
-  if (bots != null && link != null) {
-    // The bots are the phones': with none paired, told of nothing.
-    var paired = false;
-    bots.hasPhone = () => link.phones.isNotEmpty;
-    link.addListener(() {
-      if (link.phones.isNotEmpty == paired) return;
-      paired = !paired;
-      bots.phonesChanged();
-    });
-  }
-  unawaited(link?.load());
+  final LinkHost? link = null;
   // The first frame is in the kept theme, restored from storage as VS Code
   // does before the workbench shows; its file is read after. The setting
   // is settings.json's `workbench.colorTheme`, the theme's colors the
@@ -419,7 +356,7 @@ Future<void> main(List<String> arguments) async {
       // Claude Code's skills are the installed app's: a build run from the
       // source, often on a data folder of its own (`BAOCODE_DATA_DIR`),
       // would point the user's agents at its stashes.
-      installSkill: !kDebugMode,
+      installSkill: false,
       // The user's GitHub and GitLab accounts: their tokens in the
       // keychain, the rest in the global storage.
       accounts: ForgeAccounts.current = ForgeAccounts(
@@ -458,8 +395,7 @@ Future<void> main(List<String> arguments) async {
   if (WindowControls.isDesktop) {
     MdClipboard.instance = const NativeMdClipboard();
   }
-  // An older `code` script opened windows for `code --version`.
-  unawaited(ShellCommand.refresh());
+  // BaoLink never overwrites the system's `code` / `baocode` CLI command.
   final ColorThemeStorage colorTheme = files == null
       ? workspace
       : ColorThemeSettings(settings: files.settings, state: workspace);
@@ -493,15 +429,15 @@ Future<void> main(List<String> arguments) async {
       catalog: catalog,
       sync: sync,
       installs: VsCodeInstalls.current(),
-      updates: _startUpdates(files),
+      updates: null,
       diagnostics: DiagnosticsUploader.platform(),
       workspace: workspace,
       claudeStatus: localClaudeStatus,
       link: link,
-      customizations: customizations,
+      customizations: null,
     );
     BaoBash.current = settings.bash;
-    _startTelemetry(files, link);
+    // Telemetry disabled in BaoLink remote client.
   }
   // The theme extensions (lib/extensions/): color and file icon themes
   // from Open VSX or a .vsix, `workbench.iconTheme` followed as
@@ -529,25 +465,12 @@ Future<void> main(List<String> arguments) async {
     appLocale: locale,
     settings: settings,
     themeExtensions: themeExtensions,
-    // On the folder's host: this machine, or a remote one's.
-    languagesFor: (folder) {
-      final host = ProjectHost.of(folder);
-      return host.languages(host.pathOf(folder));
-    },
-    gitFor: (folder) {
-      final host = ProjectHost.of(folder);
-      return host.git(host.pathOf(folder));
-    },
-    repositoriesIn: (folder, scan) {
-      final host = ProjectHost.of(folder);
-      return host.repositoriesIn(host.pathOf(folder), scan);
-    },
-    // The default profile and the user's profiles are settings.json's.
-    terminalBackend: TerminalBackend(settings: files?.settings),
-    // What Claude Code keeps: its sessions to search, its skills, agents,
-    // commands, rules, servers, hooks and plugins to customize.
-    conversations: ClaudeConversationSearch(),
-    customizations: customizations,
+    languagesFor: null,
+    gitFor: null,
+    repositoriesIn: null,
+    terminalBackend: null,
+    conversations: null,
+    customizations: null,
   );
   // With windows, each is a view of its own (see [BaoCodeApp.build]).
   if (windows.started) {
@@ -817,36 +740,6 @@ void followSettingsFiles(SettingsFiles files) {
   );
 }
 
-/// The app's updates (lib/update/): looked for as settings.json's
-/// `update.mode` says, from baocode.dev, installed as the app quits. None
-/// where the build does not update itself.
-UpdateController? _startUpdates(SettingsFiles files) {
-  final platform = platformUpdates(
-    updatesDirectory: DataDirectory.current.updatesDir,
-  );
-  if (platform == null) return null;
-  final service = UpdateService(
-    current: currentAppVersion,
-    platform: platform.platform,
-    manifestUrl: platform.manifestUrl,
-    backend: platform.backend,
-    installer: platform.installer,
-    mode: () => UpdateMode.parse(files.settings[UpdateMode.settingKey]),
-    settingsChanges: files.settings,
-    store: GlobalUpdateStore(files.storage),
-  )..start();
-  return UpdateController(
-    service: service,
-    // As the Data Folder page's Quit Now goes, but asked as any quit is.
-    quit: () async {
-      if (AppPlatform.isWindows) return ChannelAttentionHost.instance.quit();
-      await ServicesBinding.instance.exitApplication(AppExitType.cancelable);
-    },
-    openUrl: (url) => openExternal('$url'),
-    openFile: openExternal,
-  );
-}
-
 /// The channel build's first start (lib/channel/): to set up while it is
 /// pending, for the windows to show. The install's id made now, to give
 /// the page, and kept before the telemetry would make its own.
@@ -905,35 +798,6 @@ void _openChannelGate(SettingsFiles files) {
       listModels: listUpstreamModels,
     ),
   );
-}
-
-/// The app's usage data (lib/telemetry/): once a UTC day it is in front.
-/// None in a debug build.
-void _startTelemetry(SettingsFiles files, LinkHost? link) {
-  final platform = platformTelemetry();
-  if (platform == null) return;
-  // The setup's, read back as it was set.
-  final channel =
-      ChannelSetup.current?.store ?? GlobalChannelSetupStore(files.storage);
-  bool inFront() => switch (WidgetsBinding.instance.lifecycleState) {
-    null || AppLifecycleState.resumed => true,
-    _ => false,
-  };
-  final telemetry = TelemetryService(
-    current: currentAppVersion,
-    os: platform.os,
-    arch: platform.arch,
-    sender: platform.sender,
-    url: platform.url,
-    store: GlobalTelemetryStore(files.storage),
-    inFront: inFront,
-    edition: () => ChannelSetup.editionOf(channel),
-    attribution: () => channel.attribution?.toJson(),
-    linkPaths: () => link?.pathCounts.pending,
-    linkPathsSent: link?.pathCountsSent,
-  )..start();
-  // Back in front: a new day, if it is one. For the app's whole run.
-  AppLifecycleListener(onResume: telemetry.markActive);
 }
 
 class BaoCodeApp extends StatefulWidget {
@@ -1002,7 +866,10 @@ class _BaoCodeAppState extends State<BaoCodeApp>
     with SingleTickerProviderStateMixin, WidgetsBindingObserver {
   late final Workspace _workspace =
       widget.workspace ??
-      (Workspace(preferences: PreferenceStore.file())..load());
+      (Workspace(
+        preferences: PreferenceStore.file(),
+        defaultGroupsCollapsed: LinkClientController.current != null,
+      )..load());
 
   late final AppLocale _locale = widget.appLocale ?? AppLocale();
 
@@ -1226,7 +1093,7 @@ class _BaoCodeAppState extends State<BaoCodeApp>
   /// it shows built anew as its folder changes.
   Widget _app(AppWindow window) => _withoutSemantics(
     MaterialApp(
-      title: 'BaoCode',
+      title: 'BaoLink',
       debugShowCheckedModeBanner: false,
       theme: buildAppTheme(),
       themeAnimationDuration: Duration.zero,

@@ -346,6 +346,28 @@ abstract final class LinkMethods {
   /// `{"id"}`: cancels an in-flight [polishPrompt] request for `id`.
   static const cancelPolishPrompt = 'cancelPolishPrompt';
 
+  /// `{"project", "path", "text", "expectedText"?}`: writes UTF-8 text to a
+  /// file inside `project` (honoring optimistic concurrency when `expectedText`
+  /// is supplied).
+  static const writeFile = 'writeFile';
+
+  /// `{"project", "path", "data"}` (base64): writes raw bytes to a new file
+  /// inside `project`.
+  static const writeFileBytes = 'writeFileBytes';
+
+  /// `{"project", "path", "directory"?}`: creates a new empty file or folder
+  /// inside `project`.
+  static const createFile = 'createFile';
+
+  /// `{"project", "from", "to"}`: renames/moves a file or folder inside `project`.
+  static const renameFile = 'renameFile';
+
+  /// `{"project", "from", "to"}`: copies a file or folder inside `project`.
+  static const copyFile = 'copyFile';
+
+  /// `{"project", "path"}`: deletes a file or folder inside `project`.
+  static const deleteFile = 'deleteFile';
+
   /// Those whose answers, or requests, can be large: each goes on a stream
   /// of its own (see [LinkPeer]), holding up nothing else. A picture sent
   /// (the user's, a bot's) is up to a megabyte: on the control stream, an
@@ -365,6 +387,8 @@ abstract final class LinkMethods {
     setMe,
     saveBot,
     polishPrompt,
+    writeFile,
+    writeFileBytes,
   };
 }
 
@@ -621,6 +645,9 @@ abstract final class LinkErrors {
   /// The project is on a machine the desktop cannot reach now (a server
   /// over SSH): what is asked of its files could not be.
   static const unreachable = 'unreachable';
+  static const exists = 'exists';
+  static const conflict = 'conflict';
+  static const accessDenied = 'accessDenied';
 }
 
 /// The desktop, as the phone lists it.

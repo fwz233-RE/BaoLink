@@ -19,8 +19,12 @@ import 'ssh_host.dart';
 /// sessions and the review's checkpoints follow the project's location as
 /// well (see remote_claude.dart, review_store.dart).
 abstract interface class ProjectHost {
+  /// Optional global override used by BaoLink remote client mode.
+  static ProjectHost Function(String location)? override;
+
   /// The host of [location]: the remote one it names, else this machine.
   static ProjectHost of(String location) =>
+      override?.call(location) ??
       switch (RemoteLocation.hostOf(location)) {
         final host? => SshHosts.instance[host],
         null => const LocalHost(),

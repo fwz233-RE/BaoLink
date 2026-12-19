@@ -17,5 +17,6 @@ FlValue* clipboard_text_value(void);
 FlValue* clipboard_files_value(void);
 FlValue* clipboard_images_value(void);
 FlValue* clipboard_image_file_value(const char* path);
+gboolean clipboard_write_image(const guint8* bytes, size_t length);
 
 #endif  // RUNNER_CLIPBOARD_H_

@@ -182,6 +182,9 @@ import 'workspace/title_bar_double_click.dart';
 import 'workspace/window_controls.dart';
 import 'workspace/window_header/window_header.dart';
 import 'workspace/session_links_host.dart';
+import 'link_client/link_client_controller.dart';
+import 'link_client/link_pairing_view.dart';
+import 'link_client/link_screen_view.dart';
 import 'workspace/workspace.dart';
 import 'workspace/workspace_dialog.dart';
 import 'remote/local_tools.dart';
@@ -489,6 +492,9 @@ class _WorkbenchState extends State<Workbench> implements WindowDelegate {
 
   /// The window is kept above other apps' windows.
   bool _pinned = false;
+
+  bool get _canOpenLocalFolder =>
+      WindowControls.canPickDirectory && LinkClientController.current == null;
 
   /// The terminals under the conversations, in the focused agent's
   /// project (see [ChatTerminals]); none where they cannot run, nor in an
@@ -1293,7 +1299,7 @@ class _WorkbenchState extends State<Workbench> implements WindowDelegate {
       // As the sidebar's New Agent button: a folder first, without one.
       if (_workspace.sidebarProjects.isNotEmpty)
         ChatCommandIds.newChat: _newAgent
-      else if (WindowControls.canPickDirectory)
+      else if (_canOpenLocalFolder)
         ChatCommandIds.newChat: () => unawaited(_openFolder()),
       if (current != null && panes.length > 1)
         ChatCommandIds.closePane: () => _workspace.closePane(current),
@@ -1650,7 +1656,7 @@ class _WorkbenchState extends State<Workbench> implements WindowDelegate {
                 .firstOrNull,
     };
     if (project == null) {
-      if (WindowControls.canPickDirectory) unawaited(_openFolder());
+      if (_canOpenLocalFolder) unawaited(_openFolder());
       return;
     }
     _closeDrawer();
@@ -1840,13 +1846,14 @@ class _WorkbenchState extends State<Workbench> implements WindowDelegate {
         ?action(section.command!, section.icon),
       ?action(toggleTerminalCommand, Codicons.terminal),
       ?action(newTerminalCommand, Codicons.add),
-      if (WindowControls.canPickDirectory)
+      if (_canOpenLocalFolder)
         ?action(
           'workbench.action.files.openFolder',
           Codicons.folderOpened,
           () => unawaited(_openFolder()),
         ),
-      ?action(openRemoteFolderCommandId, Codicons.remote, _openRemoteProject),
+      if (LinkClientController.current == null)
+        ?action(openRemoteFolderCommandId, Codicons.remote, _openRemoteProject),
       ?action(ChatCommandIds.nextAgent, Codicons.arrowDown),
       ?action(ChatCommandIds.previousAgent, Codicons.arrowUp),
       ?action(ChatCommandIds.focusNextPane, Codicons.arrowRight),
@@ -1860,8 +1867,9 @@ class _WorkbenchState extends State<Workbench> implements WindowDelegate {
   List<PaletteAction> _paletteSettings() {
     final l10n = context.l10n;
     return [
-      for (final section in SettingsSection.values)
-        PaletteAction(
+      for (final category in SettingsCategory.values)
+        for (final section in category.sections)
+          PaletteAction(
           id: 'settings.${section.name}',
           label: SettingsDialogState.label(context, section),
           icon: SettingsDialogState.icon(section),
@@ -2228,6 +2236,7 @@ class _WorkbenchState extends State<Workbench> implements WindowDelegate {
     if (event is KeyDownEvent) _noteTyping();
     if (event is KeyUpEvent ||
         _showsIde ||
+        LinkClientController.current?.mainMode == BaoLinkMainMode.remoteScreen ||
         KeyChord.fromEvent(event) == null ||
         !mounted ||
         !_hasKeyboard) {
@@ -2548,6 +2557,7 @@ class _WorkbenchState extends State<Workbench> implements WindowDelegate {
   /// Open Folder… in the IDE: a remote project's host's folders browsed,
   /// as VS Code's in a remote window; else this machine's.
   Future<void> _pickIdeFolder() async {
+    if (LinkClientController.current != null) return;
     if (_remoteBeside(_ideFolder) case (:final host, :final directory)) {
       _openRemoteProject(host: host, directory: directory, inIde: true);
       return;
@@ -2933,7 +2943,7 @@ class _WorkbenchState extends State<Workbench> implements WindowDelegate {
         valueListenable: _looseChatFolder,
         builder: (context, loose, _) => loose == null
             ? _IdeNoFolderChat(
-                onOpenFolder: WindowControls.canPickDirectory
+                onOpenFolder: _canOpenLocalFolder
                     ? () => unawaited(_pickIdeFolder())
                     : null,
               )
@@ -3115,7 +3125,7 @@ class _WorkbenchState extends State<Workbench> implements WindowDelegate {
 
   /// Opens the settings dialog on [section].
   Future<void> openSettings([
-    SettingsSection section = SettingsSection.general,
+    SettingsSection section = SettingsSection.mobile,
   ]) async {
     if (_settingsOpen || !mounted) return;
     // Built with: Windows' header gives the dialog its left.
@@ -3189,13 +3199,50 @@ class _WorkbenchState extends State<Workbench> implements WindowDelegate {
               ListenableBuilder(
                 listenable: _workspace,
                 builder: (context, _) {
+                  final linkCtrl = LinkClientController.current;
                   final column = Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
                     children: [
                       // Windows draws its own header over both columns (see
                       // window_header/); elsewhere the system's is above them.
                       if (WindowControls.drawsHeader) _buildHeader(),
-                      Expanded(child: _buildContent(narrow)),
+                      if (linkCtrl != null)
+                        LinkConnectionBar(
+                          controller: linkCtrl,
+                          onRefreshWorkspace: () => unawaited(
+                            linkCtrl.syncWorkspaceNow(
+                              onWorkspaceRefresh: _workspace.refresh,
+                            ),
+                          ),
+                          onOpenSettings: () => unawaited(openSettings()),
+                          settingsOpen: _settingsOpen,
+                        ),
+                      Expanded(
+                        child: linkCtrl == null
+                            ? _buildContent(narrow)
+                            : ListenableBuilder(
+                                listenable: linkCtrl,
+                                builder: (context, _) {
+                                  if (!linkCtrl.hasPairedDesktop) {
+                                    return LinkPairingView(controller: linkCtrl);
+                                  }
+                                  return Stack(
+                                    fit: StackFit.expand,
+                                    children: [
+                                      linkCtrl.mainMode == BaoLinkMainMode.remoteScreen
+                                          ? LinkScreenView(controller: linkCtrl)
+                                          : _buildContent(narrow),
+                                      if (linkCtrl.pairingModalOpen ||
+                                          linkCtrl.pendingPairing != null)
+                                        LinkPairingView(
+                                          controller: linkCtrl,
+                                          asModal: true,
+                                        ),
+                                    ],
+                                  );
+                                },
+                              ),
+                      ),
                     ],
                   );
                   if (!WindowControls.drawsHeader || _showsIde) return column;
@@ -3674,6 +3721,7 @@ class _WorkbenchState extends State<Workbench> implements WindowDelegate {
       surface: onWindow ? Colors.transparent : null,
       atRight: _sidebarAtRight,
       showTopBar: false,
+      showNewAgentButton: LinkClientController.current == null,
       workspace: _workspace,
       current: agent,
       onSelect: agent == null ? null : _showInWindow,
@@ -3688,23 +3736,29 @@ class _WorkbenchState extends State<Workbench> implements WindowDelegate {
         _closeCustomize();
         onOpened?.call();
       },
-      onOpenFolder: WindowControls.canPickDirectory ? _openFolder : null,
-      onAddSshHost: WindowControls.canPickDirectory
+      onOpenFolder: _canOpenLocalFolder ? _openFolder : null,
+      onAddSshHost: _canOpenLocalFolder
           ? () => _openRemoteProject(switchTo: true)
           : null,
-      onOpenFolderOn: WindowControls.canPickDirectory
+      onOpenFolderOn: _canOpenLocalFolder
           ? (host) => _openRemoteProject(host: host)
           : null,
       editSshHost: (host) => _sshConfigHosts.contains(host)
           ? null
           : () => unawaited(_editSshServer(host: host)),
-      onOpenSettings: () => unawaited(openSettings()),
-      updates: widget.settings?.updates?.service,
-      onUpdate: _restartToUpdate,
-      setup: switch (_tips) {
-        final tips? when _main => FeatureTipsEntry(controller: tips),
-        _ => null,
-      },
+      onOpenSettings: LinkClientController.current != null
+          ? null
+          : () => unawaited(openSettings()),
+      updates: LinkClientController.current != null
+          ? null
+          : widget.settings?.updates?.service,
+      onUpdate: LinkClientController.current != null ? null : _restartToUpdate,
+      setup: LinkClientController.current != null
+          ? null
+          : switch (_tips) {
+              final tips? when _main => FeatureTipsEntry(controller: tips),
+              _ => null,
+            },
       onPlugins: agent != null || widget.customizations == null
           ? null
           : () => _pluginsOpen ? _closeCustomize() : _showPlugins(),
@@ -4371,6 +4425,7 @@ class _WorkbenchState extends State<Workbench> implements WindowDelegate {
   /// folders browsed (as VS Code's in a remote window), else this
   /// machine's in the file manager.
   Future<void> _openFolder() async {
+    if (LinkClientController.current != null) return;
     if (_remoteBeside(_workspace.current?.project.path) case (
       :final host,
       :final directory,
@@ -5421,8 +5476,8 @@ class _WorkbenchState extends State<Workbench> implements WindowDelegate {
         leading: null,
         center: null,
         titleBarInset: 12.0,
-        onOpenFolder: WindowControls.canPickDirectory ? _openFolder : null,
-        onOpenRemote: WindowControls.canPickDirectory
+        onOpenFolder: _canOpenLocalFolder ? _openFolder : null,
+        onOpenRemote: _canOpenLocalFolder
             ? _openRemoteProject
             : null,
       );

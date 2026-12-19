@@ -621,7 +621,7 @@ class _PromptCacheMeter extends StatelessWidget {
       child: Row(
         children: [
           SizedBox(
-            width: 150,
+            width: 84,
             child: Text(
               l10n.usagePromptCache,
               maxLines: 1,
@@ -659,7 +659,7 @@ class _PromptCacheMeter extends StatelessWidget {
             ),
           ),
           SizedBox(
-            width: 104,
+            width: 132,
             child: Text(
               l10n.usageCacheOverall(_percent(all)),
               textAlign: TextAlign.right,
@@ -812,7 +812,7 @@ class _LimitMeter extends StatelessWidget {
     return Row(
       children: [
         SizedBox(
-          width: 150,
+          width: 84,
           child: Text(
             limit.label,
             maxLines: 1,
@@ -847,7 +847,7 @@ class _LimitMeter extends StatelessWidget {
           ),
         ),
         SizedBox(
-          width: 104,
+          width: 132,
           child: Text(
             resets == null || over
                 ? ''
@@ -856,6 +856,7 @@ class _LimitMeter extends StatelessWidget {
                   ),
             textAlign: TextAlign.right,
             maxLines: 1,
+            overflow: TextOverflow.ellipsis,
             style: TextStyle(color: AppColors.textFaint, fontSize: 11),
           ),
         ),

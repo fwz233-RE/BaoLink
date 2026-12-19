@@ -11,6 +11,7 @@ import '../chat/composer/composer_picker.dart';
 import '../chat/widgets/hover_builder.dart';
 import '../icons/project_icon_view.dart';
 import '../kernel/kernel_types.dart';
+import '../link_client/link_client_controller.dart';
 import '../l10n/l10n.dart';
 import '../remote/remote_location.dart';
 import '../platform/desktop_dir.dart'
@@ -122,9 +123,10 @@ class NewChatFolderBar extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final l10n = context.l10n;
+    final isLinkClient = LinkClientController.current != null;
     final desktop = NewChatFolderBar.desktop();
     final current = thread.project;
-    final noFolder = desktop == null
+    final noFolder = (desktop == null || (isLinkClient && current.path != desktop))
         ? null
         : KernelOption(
             desktop,
@@ -231,8 +233,10 @@ class NewChatFolderBar extends StatelessWidget {
           for (final project in projects) option(project),
         ],
     };
-    final canCreate = workspace.workspaceDirectories.root != null;
+    final canCreate =
+        !isLinkClient && workspace.workspaceDirectories.root != null;
     final canAdd =
+        !isLinkClient &&
         WindowControls.canPickDirectory &&
         current.host == null &&
         current.path != desktop &&
@@ -306,7 +310,7 @@ class NewChatFolderBar extends StatelessWidget {
             },
           ),
         ),
-        if (WindowControls.canPickDirectory) ...[
+        if (!isLinkClient && WindowControls.canPickDirectory) ...[
           const SizedBox(width: 2),
           _Button(
             icon: Codicons.folderOpened,

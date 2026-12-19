@@ -96,23 +96,29 @@ class ClaudeColorLogo extends StatelessWidget {
 /// (`assets/branding/logo.svg`): [size] wide, in [color] (the icons' around
 /// it when null), as a codicon is drawn.
 class BaoCodeLogo extends StatelessWidget {
-  const BaoCodeLogo({super.key, this.size = 16, this.color});
+  const BaoCodeLogo({
+    super.key,
+    this.size = 16,
+    this.color,
+    this.twoTone = false,
+  });
 
   static const asset = 'assets/branding/logo.svg';
 
   final double size;
   final Color? color;
+  final bool twoTone;
 
   @override
   Widget build(BuildContext context) {
-    final color = this.color ?? IconTheme.of(context).color;
+    final color = twoTone ? null : (this.color ?? IconTheme.of(context).color);
     return SizedBox.square(
       dimension: size,
       child: Center(
         child: SvgPicture.asset(
           asset,
-          // 56 by 42: as wide as the square, a little in from its sides.
-          width: size * .875,
+          width: size,
+          height: size,
           colorFilter: color == null
               ? null
               : ColorFilter.mode(color, BlendMode.srcIn),

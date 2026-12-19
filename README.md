@@ -1,146 +1,135 @@
-# BaoCode
-<a href="https://trendshift.io/repositories/289180?utm_source=trendshift-badge&amp;utm_medium=badge&amp;utm_campaign=badge-trendshift-289180" target="_blank" rel="noopener noreferrer"><img src="https://trendshift.io/api/badge/trendshift/repositories/289180/daily?language=Dart" alt="baocode-dev%2Fbaocode | Trendshift" width="250" height="55"/></a>
+<div align="center">
+  <img src="assets/branding/app_icon.svg" width="96" height="96" alt="BaoLink Icon" />
+  <h1>BaoLink</h1>
+  <p><b>面向 <a href="https://github.com/baocode-dev/baocode">BaoCode</a> 的跨平台原生远程桌面与 AI Agent 协同工作台</b></p>
+  <p>
+    <b>简体中文</b> · <a href="README_EN.md">English</a>
+  </p>
+  <p>
+    <a href="https://github.com/fwz233-RE/BaoLink/releases"><img src="https://img.shields.io/github/v/release/fwz233-RE/BaoLink?style=flat-square&color=1B6EF3" alt="GitHub Release" /></a>
+    <a href="LICENSE"><img src="https://img.shields.io/badge/License-GPLv3-00838F?style=flat-square" alt="License: GPL-3.0" /></a>
+    <img src="https://img.shields.io/badge/Platforms-Windows%20x64%20%7C%20Linux%20x86__64%20%7C%20Linux%20ARM64-0842A0?style=flat-square" alt="Platforms" />
+    <img src="https://img.shields.io/badge/Protocol-baocode%2Flink%2F2-2563EB?style=flat-square" alt="Protocol" />
+  </p>
+</div>
 
-**English** · [简体中文](README_CN.md) · [日本語](README_JA.md) · [Français](README_FR.md) · [Español](README_ES.md)
+---
 
-**The open-source control plane for Antigravity & [Claude Code](https://github.com/anthropics/claude-code). Built for the ultimate experience.**
+**BaoLink** 是基于 [BaoCode](https://github.com/baocode-dev/baocode) 构建的**纯远端被控连接工作台（Desktop-to-Desktop Companion Client）**。当你的主力开发机（Windows / macOS / Linux）运行着 BaoCode 时，你可以在另一台 **Linux 轻薄本（x86_64）**、**ARM64 开发板/Linux 设备（aarch64）** 或 **Windows 电脑** 上打开 BaoLink，通过局域网直连或 Iroh P2P 加密隧道，以原生 GPU 渲染帧率无缝接管远端所有 AI 会话、代码仓库与实时远程桌面。
 
-Beyond a detail-rich 360 FPS interface: remote control across your machines, handoff from your phone, deep Windows tuning, 10× faster browser control, a full code editor, any custom API, usage insights, conversation orchestration and Bots.
+## 核心特性
 
-[Website](https://baocode.dev) · [Download](https://baocode.dev/download) · [Changelog](https://baocode.dev/changelog)
+- **双栈零配置互联（`baocode/link/2`）**
+  - **局域网毫秒级直连 + Iroh QUIC P2P 穿透**：自动通过 `_baocode._tcp` 发现局域网内开启配对的主力机；跨网段或外出时自动回退至基于 Rust `iroh` 的端到端加密 QUIC 中继/打洞连接。
+  - **Ed25519 设备身份认证**：支持粘贴 `baocode://pair?...` 配对链接、6 位局域网配对码或手动 `IP:Port + 公钥 ID` 直连，顶栏实时显示传输通道（`LAN` / `P2P`）与毫秒级 RTT 延迟。
+- **完整 AI Agent 远端工作台**
+  - **全会话与项目实时同步**：自动镜像被控端项目分组、置顶状态、运行中/待确认状态与流式 Token 输出。
+  - **全能力远程交互**：支持远端模型与推理档位切换、工具调用审批（Ask Question / Tool Approval）、子智能体追踪、后台任务实时终端流（`baolink-task-output://`），以及应用内图片一键复制与粘贴发送。
+- **100% 对齐原版风控的额度被动订阅**
+  - **零额外后台轮询**：严格遵循被控端 BaoCode 原生的 5 分钟冷却保护（`force: false`），纯被动订阅 `open` / `session` 事件推送更新顶栏与上下文用量面板（如 `Gemini 5h / 7d`），仅在手动点击刷新按钮时触发单次查询并附带旋转动效反馈。
+- **低延迟 H.264 远程桌面与虚拟屏控制（`bao_screen`）**
+  - **原生硬件/OpenH264 & MediaFoundation 解码**：在工作台内直接打开 `screenStream` 远程屏幕标签页，支持多显示器切换、无头虚拟显示器（Virtual Display）与远端分辨率热切换。
+  - **键鼠 HID 与双向剪贴板**：支持完整鼠标移动/拖拽/滚轮、键盘快捷键透传、远端剪贴板读写同步，以及 Windows 被控端微信窗口 Z-Order 隐私遮罩同步。
+- **免 SSH 远端代码浏览与编辑（`LinkProjectHost`）**
+  - 无需在 Windows 被控端额外部署 SSH 服务，直接通过 `baocode/link/2` 协议浏览远端目录树、查看语法高亮源码与 Monaco 并排 Git Diff、预览图片，并支持远端文件新建、编辑保存、重命名与删除（需被控端支持对应文件写接口）。
 
-![BaoCode in Agent mode: agents on several machines, a conversation at work and its usage](https://baocode.dev/readme/agent.webp)
+## 架构概览
 
-![BaoCode in IDE mode: the file tree and the editor, with the conversation beside them](https://baocode.dev/readme/ide.webp)
+```mermaid
+flowchart LR
+  subgraph Client["BaoLink 控制端 (Windows / Linux x64 / Linux ARM64)"]
+    UI["原生 GPU 工作台 UI"]
+    Kernel["LinkAgentKernel (远端会话内核)"]
+    Proj["LinkProjectHost (免 SSH 文件系统)"]
+    Screen["LinkScreenView (H.264 解码与键鼠 HID)"]
+    Peer["LinkClientController (Ed25519 + LinkPeer)"]
+    UI --> Kernel
+    UI --> Proj
+    UI --> Screen
+    Kernel --> Peer
+    Proj --> Peer
+    Screen --> Peer
+  end
 
-![What BaoCode does: 360 FPS rendering, universal remote and SSH control, the browser, any model, Windows, usage and cost](https://baocode.dev/readme/features-en.webp)
+  subgraph Transport["双通道加密传输 (baocode/link/2)"]
+    LAN["LAN TCP 直连 (_baocode._tcp)"]
+    P2P["Iroh QUIC P2P 端到端加密穿透"]
+  end
 
-## No reinvented wheels, just what works
+  subgraph Host["BaoCode 被控主力机 (Windows / macOS / Linux)"]
+    Bridge["WorkspaceBridge & LinkHost"]
+    Agents["Claude Code / Antigravity / Codex 会话"]
+    Capture["DXGI / 原生屏幕采集 + H.264 编码"]
+    Bridge --> Agents
+    Bridge --> Capture
+  end
 
-Today's agents are already smart enough; BaoCode adds only what they lack. It works out of the box, with nothing new to learn, and feels the way it always should have.
+  Peer <--> LAN <--> Bridge
+  Peer <--> P2P <--> Bridge
+```
 
-**Seamless context handoff.** Keep one conversation going across Antigravity, Claude Code, and any custom model without re-explaining context—and pick it right back up across your desktop, servers, and phone. BaoCode runs the Antigravity or Claude Code you already have, with your settings and sign-in; where neither is installed, BaoCode's built-in agent reads the same settings and runs on any model provider you add.
+## 下载与安装
 
-**One conversation runs the rest.** No orchestration canvas. Through built-in MCP, the main conversation directs other sessions and subagents, across servers too; describe a complex flow once, or write it as a skill to reuse.
+前往 [**GitHub Releases**](https://github.com/fwz233-RE/BaoLink/releases) 下载对应平台安装包：
 
-## Features
-
-### GPU 360 FPS native rendering
-
-No Electron, no DOM reflow. BaoCode is a native app that draws its interface straight on the GPU: fast token streams keep pace with your display's refresh rate, scrolling follows your hand, and it throttles itself down while it waits.
-
-| | BaoCode | VS Code | Cursor |
+| 平台 | 架构 | 安装包格式 | 说明 |
 | --- | --- | --- | --- |
-| Launch | ≈ 0.18 s | ≈ 2–3 s | ≈ 2–3 s |
-| Memory, one window idle | ≈ 120 MB | ≈ 970 MB | ≈ 1.9 GB |
-| Processes, one window | 2 | 8 | 13 |
-| Download size, Windows | ≈ 26 MB | ≈ 244 MB | ≈ 214 MB |
+| **Windows** | `x86_64` | `BaoLink-*-windows-x64-setup.exe`<br>`BaoLink-*-windows-x64.zip` | 独立 `AppId` 安装包与便携版，可与原版 BaoCode 并存安装，互不覆盖 |
+| **Linux (x86)** | `x86_64` (`amd64`) | `BaoLink-*-linux-amd64.deb`<br>`BaoLink-*-linux-amd64.tar.gz` | 适用于 Ubuntu / Debian / Mint / Deepin 等主流 x86_64 桌面发行版（`glibc >= 2.31`） |
+| **Linux (ARM)** | `aarch64` (`arm64`) | `BaoLink-*-linux-arm64.deb`<br>`BaoLink-*-linux-arm64.tar.gz` | 适用于树莓派 4/5、RK3588（香橙派 / Radxa）、Ubuntu ARM64、Armbian 等设备（`glibc >= 2.31`） |
 
-### Universal remote & SSH control
+### Linux `.deb` 安装
 
-Attach to any Linux, macOS or Windows host using its own environment while bridging straight back to your own machine: the Android phone on your USB-C port, your local Chrome, your ports. The window stays with you; files, Git, search, terminals, language servers and agents run on the host. On Windows, WSL distributions open the same way.
+```bash
+# x86_64 (amd64)
+sudo apt install ./BaoLink-1.0.0-linux-amd64.deb
 
-### 10× faster browser control
+# ARM64 (aarch64)
+sudo apt install ./BaoLink-1.0.0-linux-arm64.deb
+```
 
-With the BaoCode extension (Chrome, Edge, Brave, Arc), agents work in your live, signed-in browser rather than in a loop of blind screenshots: stylus-grade input, React and Vue state, WebSocket tracing, source breakpoints and 1 ms performance profiling. They only see the tabs you share with them, and everything stays on your computer.
+### Windows 安装
 
-### Every model, plugged in
+直接运行 `BaoLink-1.0.0-windows-x64-setup.exe`（默认按当前用户安装至 `%LOCALAPPDATA%\Programs\BaoLink`，无需管理员权限，不会覆盖本机已安装的 `BaoCode`），或解压 `BaoLink-1.0.0-windows-x64.zip` 后直接运行 `baolink.exe`。
 
-DeepSeek, Kimi, ChatGPT, Gemini and the other leading models, and platforms like OpenRouter and Ollama, plug straight in. BaoCode adapts each protocol (Anthropic Messages, OpenAI Chat Completions and Responses, Codex, Gemini) in a local proxy, without touching `~/.claude`, so every one of them works reliably out of the box. Keys stay in the system keychain.
+## 快速配对指南
 
-### Usage and pricing
+1. 在主力电脑上打开 **BaoCode**，进入 **设置 → 移动端 / 远程连接（Mobile / Link）**，开启允许配对连接。
+2. 在另一台电脑上启动 **BaoLink**：
+   - **同一局域网**：BaoLink 会自动扫描并列出局域网内的 BaoCode 主机，输入被控端显示的配对码即可秒连；
+   - **跨网段 / 远程 P2P**：复制被控端生成的 `baocode://pair?...` 配对链接粘贴到 BaoLink 配对框，即可通过 Iroh P2P 建立加密连接。
+3. 配对成功后凭证保存在本地 `~/.config/baolink`（Linux）或 `%APPDATA%\baolink`（Windows），后续启动自动重连。
 
-See where the tokens go: input, output, cache reads and writes, the cache hit rate and what it saved. Prices follow each provider's rules, peak and off-peak hours, holidays and tiered context included.
+## 从源码构建
 
-### Made for Windows
+### 环境要求
 
-[bash.exe](https://github.com/baocode-dev/bash-exe) smooths over your Windows' platform differences, so it works much like WSL, and the interface renders on Skia's GPU path just as smoothly as on macOS. x64 and Arm64.
+- **Flutter SDK** `3.47.5`（Dart `^3.13.4`）
+- **Rust 工具链**（`rustup`，用于构建 `packages/bao_iroh` 原生 P2P 库）
+- **Linux 构建依赖**：`clang`, `cmake`, `ninja-build`, `pkg-config`, `libgtk-3-dev`, `libx11-dev`, `libxtst-dev`, `libxrandr-dev`, `liblzma-dev`
+- **Windows 构建依赖**：Visual Studio 2022 C++ 桌面开发工具集、Inno Setup 6（打包 `.exe` 安装程序时使用）
 
-### Your phone, the same sessions
+### 构建命令
 
-The exact same live sessions, remote desktop view, 400K context breakdowns, model quotas and remote hosts, mirrored natively to iOS and Android. Pair by QR code; the connection is end-to-end encrypted, direct over LAN or through BaoCode's relays.
-
-### A full code editor
-
-An editor (Monaco, ported to Flutter), a terminal and Source Control with a commit graph, built in, with language servers and VS Code, IntelliJ, Sublime and Atom keymaps. Agents draft your commit messages. Your VS Code themes color the editor, the conversation and the sidebar alike.
-
-### And
-
-- **Keep or Undo** each change an agent made, file by file; checkpoints live in BaoCode's own data folder, never in your repository's `.git`.
-- **Goals.** Type `/goal` and what you want done, and the agent keeps working until it is met.
-- **A rich-text input.** Code copied from the editor arrives as a reference to its file and lines; pasted images and dropped files sit where you put them in the sentence.
-- **Plugins, MCP servers, skills,** subagents, rules, commands and hooks in one place, for you or for a single project.
-- **Notifications** when an agent needs you or finishes. Close the window and the agents keep running in the menu bar or tray.
-- **Updates itself** in the background, or manually, or not at all.
-
-## Requirements
-
-- **Desktop:** macOS 12 or later (Apple silicon or Intel), Windows 10 or later (x64 or Arm64), or Linux: Ubuntu 22.04 or later and other Debian-based distributions (x64 or arm64).
-- **Phone:** Android 7.0 or later, or iOS 15 or later (beta on TestFlight), paired with BaoCode on a computer.
-- **Browser extension:** Chrome, Edge, Brave or Arc, on macOS or Windows.
-- Antigravity or [Claude Code](https://github.com/anthropics/claude-code), if you have them; otherwise, any model provider you add.
-
-All of it is on the [download page](https://baocode.dev/download).
-
-## Building from source
-
-BaoCode is a Flutter app (Dart SDK `^3.13.4`).
-
-```sh
+```bash
+# 1. 获取依赖
 flutter pub get
-flutter run -d macos        # or: flutter run -d windows
+
+# 2. 运行静态分析与端到端测试
+flutter analyze
+flutter test test/link_client/
+
+# 3. 构建并打包 Linux (x86_64 或 ARM64)
+flutter build linux --release
+sh tool/package_linux_deb.sh
+# 产物位于 build/installers/BaoLink-*-linux-{amd64,arm64}.{deb,tar.gz}
+
+# 4. 构建并打包 Windows (x64)
+dart run tool/build_windows.dart
+# 产物位于 build/installers/BaoLink-*-windows-x64-setup.exe 与 .zip
 ```
 
-To build what is released, into `build/installers/`:
+## 致谢与开源协议
 
-```sh
-dart run tool/build_macos.dart            # BaoCode-<version>-{arm64,x64}.dmg and BaoCode-<version>-mac-{arm64,x64}.zip
-dart run tool/build_windows.dart          # BaoCode-<version>-setup.exe (needs Inno Setup)
-flutter build linux --release && sh tool/package_linux_deb.sh   # BaoCode-<version>-linux-{amd64,arm64}.deb and .tar.gz, on Ubuntu
-dart run tool/build_remote_server.dart    # the SSH remote server, for Linux, macOS and Windows hosts
-```
-
-The full test suite is slow; run the tests for what you changed, for example `flutter test test/update`.
-
-Releases are built and published by CI when a `v*` tag is pushed; versions, signing and where releases go are in [docs/release.md](docs/release.md). More in [docs/](docs): [auto-update](docs/auto-update.md), [SSH remote](docs/ssh-remote.md), [Windows](docs/windows.md), [the phone link](docs/mobile-link.md) (some are in Chinese).
-
-## Repository
-
-| Path | What it is |
-| --- | --- |
-| [lib/](lib) | The app |
-| [packages/bao_agent](packages/bao_agent) | The built-in agent, speaking Claude Code's stream-json protocol |
-| [packages/bao_editor](packages/bao_editor) | Monaco, ported to Flutter: the editor, its highlighting, VS Code's themes and keybindings |
-| [packages/bao_xterm](packages/bao_xterm) | A Dart port of xterm.js |
-| [packages/bao_pty](packages/bao_pty), [bao_conpty](packages/bao_conpty) | Pseudo terminals for Dart: forkpty on macOS and Linux, ConPTY on Windows |
-| [packages/bao_remote](packages/bao_remote) | The remote host served over SSH |
-| [packages/bao_link](packages/bao_link), [bao_iroh](packages/bao_iroh) | The link to your phone: QR pairing, end-to-end encrypted connections over iroh |
-| [packages/bao_markdown](packages/bao_markdown) | A markdown editor that renders as you type |
-| [packages/bao_websearch](packages/bao_websearch) | Web search for any model, without a search API |
-| [browser_extension/](browser_extension) | The browser extension |
-| [macos/](macos), [windows/](windows), [linux/](linux) | The native runners |
-| [tool/](tool) | Build, packaging and release scripts |
-| [site/](site) | The website, [baocode.dev](https://baocode.dev) |
-| [docs/](docs) | Design notes |
-
-## Feedback
-
-[Issues](https://github.com/baocode-dev/baocode/issues) are welcome. With code production efficiency having exploded, what we need most are your ideas and verification results—so public pull requests are closed, and we no longer accept external code contributions.
-
-## Code signing policy
-
-Free code signing provided by [SignPath.io](https://signpath.io/), certificate by [SignPath Foundation](https://signpath.org/).
-
-- **Committers and reviewers:** [baocode-dev Owners](https://github.com/orgs/baocode-dev/people?query=role%3Aowner) (`@leookun`, `@kun6687`)
-- **Approvers:** [baocode-dev Owners](https://github.com/orgs/baocode-dev/people?query=role%3Aowner) (`@leookun`, `@kun6687`)
-- **Privacy policy:** This program will not transfer any information to other networked systems unless specifically requested by the user or the person installing or operating it. See the full [Code signing policy](https://baocode.dev/code-signing), [Extension privacy](https://baocode.dev/browser-privacy), and [Mobile privacy](https://baocode.dev/mobile-privacy) pages for details on user-configured AI model providers and optional services.
-
-## License
-
-BaoCode is licensed under the [GNU General Public License v3.0](LICENSE)
-(GPL-3.0-only). The editor and terminal packages in [packages/](packages)
-(bao_editor, bao_xterm, bao_pty) are MIT. Third-party components keep their
-own licenses, found next to them in the source tree.
-
-BaoCode is an independent project, not affiliated with or endorsed by
-Anthropic or Google.
+- 本项目基于 [**baocode-dev/baocode**](https://github.com/baocode-dev/baocode) 开发并遵循相同的 [**GNU General Public License v3.0 (GPL-3.0)**](LICENSE) 协议开源。感谢 BaoCode 团队打造的高性能原生 Flutter Agent 工作台与 `bao_link` / `bao_iroh` / `bao_screen` 底层协议生态。
+- 仓库内 `packages/` 下的独立子包遵循各自目录内 `LICENSE` 声明的开源许可。

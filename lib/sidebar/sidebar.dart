@@ -231,6 +231,7 @@ class Sidebar extends StatefulWidget {
     this.surface,
     this.atRight = false,
     this.showTopBar = true,
+    this.showNewAgentButton = true,
   });
 
   /// Under it: [AppColors.sidebarSurface] by default; none where the
@@ -245,6 +246,9 @@ class Sidebar extends StatefulWidget {
   /// (disabled when the workbench draws a single shared top title bar above
   /// the sidebar and conversations).
   final bool showTopBar;
+
+  /// Whether to draw the top full-width "New Chat" button above navigation rows.
+  final bool showNewAgentButton;
 
   /// Over the foot's row: the setup checklist folded ("Setup n/m"), which
   /// shows nothing when the checklist does not fold there.
@@ -1318,25 +1322,28 @@ class _SidebarState extends State<Sidebar>
             // window_header/), which is where this row would have been.
             if (!WindowControls.drawsHeader && widget.showTopBar)
               _buildTopBar(),
-            Padding(
-              padding: const EdgeInsets.fromLTRB(
-                8,
-                AppMetrics.contentInset,
-                8,
-                6,
-              ),
-              // A new chat picks its folder over its input (see
-              // NewChatFolderBar): a folder first only without any.
-              child: _NewAgentButton(
-                onTap: switch (_workspace.sidebarHost) {
-                  final host? when _workspace.sidebarProjectsOn(host).isEmpty =>
-                    () => widget.onOpenFolderOn?.call(host),
-                  null when _workspace.sidebarProjectsHere.isEmpty =>
-                    widget.onOpenFolder ?? () {},
-                  _ => _create,
-                },
-              ),
-            ),
+            if (widget.showNewAgentButton)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(
+                  8,
+                  AppMetrics.contentInset,
+                  8,
+                  6,
+                ),
+                // A new chat picks its folder over its input (see
+                // NewChatFolderBar): a folder first only without any.
+                child: _NewAgentButton(
+                  onTap: switch (_workspace.sidebarHost) {
+                    final host? when _workspace.sidebarProjectsOn(host).isEmpty =>
+                      () => widget.onOpenFolderOn?.call(host),
+                    null when _workspace.sidebarProjectsHere.isEmpty =>
+                      widget.onOpenFolder ?? () {},
+                    _ => _create,
+                  },
+                ),
+              )
+            else
+              const SizedBox(height: 6),
             if (widget.onPlugins case final plugins?)
               _NavRow(
                 icon: Codicons.extensions,
@@ -3188,25 +3195,26 @@ class _SidebarState extends State<Sidebar>
   Widget _buildFooterRow(Widget? update) {
     final count = _archivedCount;
     final settings = widget.onOpenSettings;
-    if (count == 0 &&
-        settings == null &&
-        update == null &&
-        widget.setup == null) {
+    final hasButtons = count > 0 || settings != null || update != null;
+    if (!hasButtons && widget.setup == null) {
       return const SizedBox.shrink();
     }
     // No line over it: the list fades out above it instead. Its buttons'
     // middle where the row under the conversation's card has its own.
     return Padding(
-      padding: const EdgeInsets.fromLTRB(
+      padding: EdgeInsets.fromLTRB(
         6,
         6,
         6,
-        (Islands.belowHeight - _footerRowHeight) / 2,
+        hasButtons ? (Islands.belowHeight - _footerRowHeight) / 2 : 6,
       ),
       child: Column(
         mainAxisSize: MainAxisSize.min,
         crossAxisAlignment: CrossAxisAlignment.stretch,
-        children: [?widget.setup, _buildFooterButtons(count, settings, update)],
+        children: [
+          ?widget.setup,
+          if (hasButtons) _buildFooterButtons(count, settings, update),
+        ],
       ),
     );
   }

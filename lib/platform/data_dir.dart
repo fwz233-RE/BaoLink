@@ -56,7 +56,7 @@ class DataDirectory {
   /// user's data.
   static DataDirectory get current => _current ??= DataDirectory(
     Platform.environment.containsKey('FLUTTER_TEST')
-        ? p.join(Directory.systemTemp.path, 'baocode-test-data-$pid')
+        ? p.join(Directory.systemTemp.path, 'baolink-test-data-$pid')
         : defaultPath(Platform.environment),
   );
   static set current(DataDirectory value) => _current = value;
@@ -183,7 +183,7 @@ class DataDirectory {
       AppPaths.dataDir(environment);
 
   /// The environment variable that overrides everything else.
-  static const environmentVariable = 'BAOCODE_DATA_DIR';
+  static const environmentVariable = 'BAOLINK_DATA_DIR';
 
   @override
   bool operator ==(Object other) =>
@@ -209,7 +209,7 @@ class DataDirectoryPointer {
 
   /// Where it is, under [home].
   static String fileIn(String home) =>
-      p.join(home, '.baocode', 'config-dir.json');
+      p.join(home, '.baolink', 'config-dir.json');
 
   /// What [file] says; null when there is no such file. Throws a
   /// [FormatException] when it is not a pointer (or cannot be read).
@@ -430,7 +430,7 @@ String expandDataDirectory(String path, String home) {
 
 /// Whether a file can be made (and removed) in the folder at [path].
 bool canWriteIn(String path) {
-  final probe = File(p.join(path, '.baocode-write-probe-$pid'));
+  final probe = File(p.join(path, '.baolink-write-probe-$pid'));
   try {
     probe.writeAsStringSync('');
     probe.deleteSync();

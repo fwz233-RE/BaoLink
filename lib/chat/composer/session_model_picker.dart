@@ -2,7 +2,6 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 
-import '../../channel/channel_setup.dart' show ChannelSetup;
 import '../../customize/customizations.dart' show CustomizationKind;
 import '../../customize/customize_opener.dart' show CustomizeOpener;
 import '../../icons/brand_logos.dart' show ClaudeColorLogo;
@@ -17,8 +16,6 @@ import '../../models/model_providers.dart';
 import '../../models/model_runtime.dart' show codexService;
 import '../../models/model_welcome.dart';
 import '../../remote/remote_location.dart';
-import '../../settings/settings_dialog.dart'
-    show SettingsOpener, SettingsSection;
 import '../../theme/app_theme.dart';
 import '../../theme/codicons.dart';
 import '../../theme/theme_optical_widgets.dart';
@@ -381,14 +378,7 @@ class _SessionModelPickerState extends State<SessionModelPicker> {
           icon: Icons.undo_rounded,
           onTap: _session.endModelFallback,
         ),
-      if (SettingsOpener.maybeOf(context) case final open?)
-        (
-          label: ChannelSetup.channelBuild
-              ? l10n.channelAccountTitle
-              : l10n.modelsManage,
-          icon: Icons.tune_rounded,
-          onTap: () => open(SettingsSection.models),
-        ),
+
     ];
 
     final List<KernelOption> paneOptions;

@@ -53,22 +53,13 @@ enum SettingsSection {
 /// The headings the dialog's pages are listed under, in order.
 enum SettingsCategory {
   preferences([
+    SettingsSection.mobile,
     SettingsSection.general,
     SettingsSection.appearance,
-    SettingsSection.models,
-    SettingsSection.builtinCore,
-    SettingsSection.usage,
-    SettingsSection.network,
-    SettingsSection.ssh,
-    SettingsSection.mobile,
-    SettingsSection.browser,
     SettingsSection.notifications,
-    SettingsSection.stash,
-    SettingsSection.accounts,
-    SettingsSection.customize,
+    SettingsSection.network,
     SettingsSection.language,
     SettingsSection.keyboard,
-    SettingsSection.updates,
     SettingsSection.about,
   ]),
   advanced([SettingsSection.dataDirectory]);
@@ -179,7 +170,13 @@ class SettingsDialogState extends State<SettingsDialog> {
     _keptDocked = true;
   }
 
-  late SettingsSection _section = widget.section;
+  static final Set<SettingsSection> _visibleSections = {
+    for (final cat in SettingsCategory.values) ...cat.sections,
+  };
+
+  late SettingsSection _section = _visibleSections.contains(widget.section)
+      ? widget.section
+      : SettingsSection.mobile;
 
   SettingsSection get section => _section;
 
@@ -251,7 +248,7 @@ class SettingsDialogState extends State<SettingsDialog> {
     SettingsSection.usage => SvgIcons.usage,
     SettingsSection.network => Codicons.radioTower,
     SettingsSection.ssh => Codicons.remote,
-    SettingsSection.mobile => Codicons.deviceMobile,
+    SettingsSection.mobile => Codicons.remote,
     SettingsSection.browser => Codicons.globe,
     SettingsSection.notifications => Codicons.bell,
     SettingsSection.stash => Codicons.note,
@@ -285,7 +282,10 @@ class SettingsDialogState extends State<SettingsDialog> {
       SettingsSection.usage => l10n.settingsSectionUsage,
       SettingsSection.network => l10n.settingsSectionNetwork,
       SettingsSection.ssh => l10n.settingsSectionSsh,
-      SettingsSection.mobile => l10n.settingsSectionMobile,
+      SettingsSection.mobile =>
+        Localizations.localeOf(context).languageCode == 'zh'
+            ? '远程连接'
+            : 'Remote Hosts',
       SettingsSection.browser => l10n.settingsSectionBrowser,
       SettingsSection.notifications => l10n.settingsSectionNotifications,
       SettingsSection.stash => l10n.settingsSectionStash,
@@ -308,7 +308,8 @@ class SettingsDialogState extends State<SettingsDialog> {
         SettingsSection.usage => context.l10n.ustatKeywords,
         SettingsSection.network => context.l10n.settingsNetworkKeywords,
         SettingsSection.ssh => context.l10n.settingsSshKeywords,
-        SettingsSection.mobile => context.l10n.settingsMobileKeywords,
+        SettingsSection.mobile =>
+          '${context.l10n.settingsMobileKeywords} 远程 连接 配对 主机 remote host pair link',
         SettingsSection.browser => context.l10n.settingsBrowserKeywords,
         SettingsSection.customize => context.l10n.settingsCustomizeKeywords,
         SettingsSection.accounts => context.l10n.settingsAccountsKeywords,

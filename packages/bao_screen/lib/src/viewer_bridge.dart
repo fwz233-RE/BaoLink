@@ -95,6 +95,15 @@ abstract class BaoScreenViewer {
   /// Feeds an encoded Annex-B H.264 frame to the native decoder.
   Future<void> feedFrame(EncodedVideoFrame frame);
 
+  /// Feeds an encoded frame and returns whether native decoding produced a
+  /// renderable frame along with its decoded pixel dimensions.
+  Future<({bool decoded, int width, int height})> feedFrameDetailed(
+    EncodedVideoFrame frame,
+  ) async {
+    await feedFrame(frame);
+    return (decoded: true, width: frame.width, height: frame.height);
+  }
+
   /// Convenience wrapper around [feedFrame] for a decoded [VideoFramePacket].
   Future<void> feedPacket(VideoFramePacket packet) =>
       feedFrame(packet.toEncodedFrame());
@@ -201,10 +210,36 @@ class MethodChannelBaoScreenViewer extends BaoScreenViewer {
 
   @override
   Future<void> feedFrame(EncodedVideoFrame frame) async {
+    await feedFrameDetailed(frame);
+  }
+
+  @override
+  Future<({bool decoded, int width, int height})> feedFrameDetailed(
+    EncodedVideoFrame frame,
+  ) async {
     final id = _viewerId;
-    if (_disposed || id == null) return;
+    if (_disposed || id == null) {
+      return (decoded: false, width: 0, height: 0);
+    }
     final payload = ScreenProtocol.encodeNativeDecodeFrame(id, frame);
-    await _decodeFrame.send(payload);
+    final reply = await _decodeFrame.send(payload);
+    if (reply == null) {
+      return (decoded: true, width: frame.width, height: frame.height);
+    }
+    if (reply.lengthInBytes >= 5) {
+      final ok = reply.getUint8(0) != 0;
+      final w = reply.getUint16(1, Endian.little);
+      final h = reply.getUint16(3, Endian.little);
+      return (decoded: ok, width: w, height: h);
+    }
+    if (reply.lengthInBytes >= 1) {
+      return (
+        decoded: reply.getUint8(0) != 0,
+        width: frame.width,
+        height: frame.height,
+      );
+    }
+    return (decoded: true, width: frame.width, height: frame.height);
   }
 
   @override

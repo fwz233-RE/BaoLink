@@ -764,17 +764,82 @@ bool LinuxH264Decoder::DecodeToRgba(const uint8_t* annexb_data,
   if (!decoder_ || !annexb_data || annexb_size == 0) {
     return false;
   }
+
+  bool contains_idr_nal = is_idr;
+  if (!contains_idr_nal) {
+    size_t scan = 0;
+    while (scan < annexb_size) {
+      size_t sc_len = 0;
+      size_t sc_pos = FindStartCode(annexb_data, annexb_size, scan, &sc_len);
+      if (sc_pos >= annexb_size || sc_len == 0) break;
+      size_t nal_start = sc_pos + sc_len;
+      size_t next_sc_len = 0;
+      size_t next_sc =
+          FindStartCode(annexb_data, annexb_size, nal_start, &next_sc_len);
+      if (nal_start < next_sc && (annexb_data[nal_start] & 0x1F) == 5) {
+        contains_idr_nal = true;
+        break;
+      }
+      scan = next_sc;
+    }
+  }
+
   if (waiting_for_idr_) {
-    if (!is_idr) return false;
+    if (!contains_idr_nal) return false;
     waiting_for_idr_ = false;
   }
 
   auto* dec = static_cast<WelsISVCDecoder*>(decoder_);
   unsigned char* dst[3] = {nullptr, nullptr, nullptr};
   WelsBufferInfo info = {};
+  bool fed_any_nal = false;
 
-  dec->DecodeFrameNoDelay(annexb_data, static_cast<int>(annexb_size), dst,
-                          &info);
+  size_t pos = 0;
+  while (pos < annexb_size) {
+    size_t sc_len = 0;
+    size_t sc_pos = FindStartCode(annexb_data, annexb_size, pos, &sc_len);
+    if (sc_pos >= annexb_size || sc_len == 0) break;
+    size_t nal_start = sc_pos + sc_len;
+    size_t next_sc_len = 0;
+    size_t next_sc =
+        FindStartCode(annexb_data, annexb_size, nal_start, &next_sc_len);
+    if (nal_start < next_sc) {
+      const uint8_t nal_type = annexb_data[nal_start] & 0x1F;
+      if (nal_type != 9 && nal_type != 12) {
+        fed_any_nal = true;
+        unsigned char* ndst[3] = {nullptr, nullptr, nullptr};
+        WelsBufferInfo ninfo = {};
+        dec->DecodeFrameNoDelay(annexb_data + sc_pos,
+                                static_cast<int>(next_sc - sc_pos), ndst,
+                                &ninfo);
+        if (ninfo.iBufferStatus == 1) {
+          info = ninfo;
+          dst[0] = ndst[0];
+          dst[1] = ndst[1];
+          dst[2] = ndst[2];
+        }
+      }
+    }
+    pos = next_sc;
+  }
+
+  if (!fed_any_nal) {
+    dec->DecodeFrameNoDelay(annexb_data, static_cast<int>(annexb_size), dst,
+                            &info);
+  }
+
+  if (info.iBufferStatus != 1) {
+    unsigned char* fdst[3] = {nullptr, nullptr, nullptr};
+    WelsBufferInfo finfo = {};
+    dec->FlushFrame(fdst, &finfo);
+    if (finfo.iBufferStatus == 1) {
+      info = finfo;
+      dst[0] = fdst[0];
+      dst[1] = fdst[1];
+      dst[2] = fdst[2];
+    }
+  }
+
   if (info.iBufferStatus != 1) {
     return false;
   }

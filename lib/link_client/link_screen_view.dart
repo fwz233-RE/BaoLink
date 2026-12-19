@@ -1,0 +1,1762 @@
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:bao_link/bao_link.dart';
+import 'package:bao_screen/bao_screen.dart';
+import 'package:flutter/gestures.dart' as gestures;
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+
+import '../theme/app_theme.dart';
+import '../theme/codicons.dart';
+import 'link_client_controller.dart';
+
+/// Embedded desktop-to-desktop H.264 Remote Screen Viewer & HID Controller
+/// speaking `bao_screen` over `LinkPeer.openChannel('screenStream')`.
+/// Normalized window layer in top-to-bottom Win32 Z-order on a remote monitor.
+class WeChatWindowLayer {
+  const WeChatWindowLayer({required this.isWeChat, required this.rect});
+
+  final bool isWeChat;
+  final Rect rect;
+}
+
+/// Per-monitor Z-ordered window layers reported by `WeChatBoundsSync` on Windows.
+class WeChatMonitorSnapshot {
+  const WeChatMonitorSnapshot({
+    required this.primary,
+    required this.width,
+    required this.height,
+    required this.layers,
+  });
+
+  final bool primary;
+  final int width;
+  final int height;
+  final List<WeChatWindowLayer> layers;
+}
+
+/// Live WeChat window geometry & foreground snapshot used to prevent remote
+/// synthetic `SendInput` clicks/keys from hitting PC WeChat and triggering
+/// anti-automation session kickouts.
+class WeChatGuardSnapshot {
+  const WeChatGuardSnapshot({
+    required this.foregroundWeChat,
+    required this.monitors,
+    required this.receivedAt,
+  });
+
+  final bool foregroundWeChat;
+  final List<WeChatMonitorSnapshot> monitors;
+  final DateTime receivedAt;
+
+  bool isFresh(DateTime now) =>
+      now.difference(receivedAt) <= const Duration(seconds: 6);
+
+  static WeChatGuardSnapshot? tryParseJsonLine(
+    String line, {
+    DateTime? receivedAt,
+  }) {
+    final trimmed = line.trim();
+    if (trimmed.isEmpty) return null;
+    try {
+      final raw = jsonDecode(trimmed);
+      if (raw is! Map) return null;
+      final fg = raw['fg'] == true;
+      final monsRaw = raw['mons'];
+      final monitors = <WeChatMonitorSnapshot>[];
+      if (monsRaw is List) {
+        for (final m in monsRaw) {
+          if (m is! Map) continue;
+          final primary = m['p'] == true;
+          final w = (m['w'] as num?)?.toInt() ?? 0;
+          final h = (m['h'] as num?)?.toInt() ?? 0;
+          final layers = <WeChatWindowLayer>[];
+          if (m['layers'] case final List rawLayers) {
+            for (final l in rawLayers) {
+              if (l is! Map) continue;
+              final wx = l['wx'] == true;
+              final left = (l['l'] as num?)?.toDouble() ?? 0.0;
+              final top = (l['t'] as num?)?.toDouble() ?? 0.0;
+              final right = (l['r'] as num?)?.toDouble() ?? 0.0;
+              final bottom = (l['b'] as num?)?.toDouble() ?? 0.0;
+              if (right > left && bottom > top) {
+                layers.add(
+                  WeChatWindowLayer(
+                    isWeChat: wx,
+                    rect: Rect.fromLTRB(left, top, right, bottom),
+                  ),
+                );
+              }
+            }
+          }
+          monitors.add(
+            WeChatMonitorSnapshot(
+              primary: primary,
+              width: w,
+              height: h,
+              layers: layers,
+            ),
+          );
+        }
+      }
+      return WeChatGuardSnapshot(
+        foregroundWeChat: fg,
+        monitors: monitors,
+        receivedAt: receivedAt ?? DateTime.now(),
+      );
+    } on Object {
+      return null;
+    }
+  }
+
+  /// Returns the normalized [Rect] of the exposed WeChat window at `(nx, ny)`
+  /// if and only if the topmost visible window in Z-order at `(nx, ny)` belongs
+  /// to WeChat; returns `null` if `(nx, ny)` hits another app in front of
+  /// WeChat or empty desktop.
+  Rect? hitTestWeChat({
+    required List<ScreenDisplay> displays,
+    required int targetDisplayId,
+    required double nx,
+    required double ny,
+  }) {
+    if (monitors.isEmpty) return null;
+    WeChatMonitorSnapshot? matched;
+    ScreenDisplay? activeDisp;
+    for (final d in displays) {
+      if (d.id == targetDisplayId) {
+        activeDisp = d;
+        break;
+      }
+    }
+    if (activeDisp != null) {
+      for (final m in monitors) {
+        if (m.primary == activeDisp.primary &&
+            m.width == activeDisp.width &&
+            m.height == activeDisp.height) {
+          matched = m;
+          break;
+        }
+      }
+      if (matched == null) {
+        for (final m in monitors) {
+          if (m.primary == activeDisp.primary) {
+            matched = m;
+            break;
+          }
+        }
+      }
+    }
+    matched ??= monitors.firstWhere(
+      (m) => m.primary,
+      orElse: () => monitors.first,
+    );
+
+    for (final layer in matched.layers) {
+      if (nx >= layer.rect.left &&
+          nx <= layer.rect.right &&
+          ny >= layer.rect.top &&
+          ny <= layer.rect.bottom) {
+        return layer.isWeChat ? layer.rect : null;
+      }
+    }
+    return null;
+  }
+}
+
+class LinkScreenView extends StatefulWidget {
+  const LinkScreenView({
+    super.key,
+    required this.controller,
+    this.viewerFactory,
+    this.enableWeChatBoundsServer,
+    this.wechatGuardPort = 19877,
+    this.wechatGuardStream,
+  });
+
+  final LinkClientController controller;
+  final BaoScreenViewer Function()? viewerFactory;
+  final bool? enableWeChatBoundsServer;
+  final int wechatGuardPort;
+  final Stream<WeChatGuardSnapshot>? wechatGuardStream;
+
+  @override
+  State<LinkScreenView> createState() => _LinkScreenViewState();
+}
+
+class _LinkScreenViewState extends State<LinkScreenView>
+    with WidgetsBindingObserver {
+  final FocusNode _stageFocus = FocusNode(debugLabel: 'BaoLinkScreenStage');
+  final FocusNode _textSendFocus = FocusNode(debugLabel: 'BaoLinkScreenText');
+  final TextEditingController _textSendController = TextEditingController();
+
+  BaoScreenViewer? _viewer;
+  int? _textureId;
+  LinkChannel? _channel;
+  StreamSubscription<Uint8List>? _channelSub;
+  PointerMoveCoalescer? _coalescer;
+  LinkPeer? _connectedPeer;
+  Timer? _idrWatchdog;
+  Future<void> _decodeChain = Future<void>.value();
+  DateTime _lastIdrRequestAt = DateTime.fromMillisecondsSinceEpoch(0);
+
+  ScreenHostStatus? _hostStatus;
+  int? _selectedDisplayId;
+  int _videoWidth = 1920;
+  int _videoHeight = 1080;
+  bool _controlEnabled = true;
+  String _qualityPreset = 'hd60';
+  bool _connectingStream = false;
+  String? _streamError;
+  String? _clipboardNotice;
+  Timer? _noticeTimer;
+  int _framesDecoded = 0;
+
+  final Map<int, ScreenPointerButton> _pressedButtons = {};
+  final Set<int> _swallowedWeChatPointers = {};
+  final Set<int> _heldHidKeys = {};
+  final Set<int> _swallowedKeyUps = {};
+
+  bool _wechatGuardEnabled = true;
+  WeChatGuardSnapshot? _wechatSnapshot;
+  Rect? _blockedWeChatRect;
+  Timer? _wechatHighlightTimer;
+  ServerSocket? _wechatServer;
+  StreamSubscription<Socket>? _wechatServerSub;
+  final Set<Socket> _wechatClients = {};
+  StreamSubscription<WeChatGuardSnapshot>? _wechatStreamSub;
+
+  Timer? _clipboardPollTimer;
+  Timer? _clipboardFastPullTimer;
+  Timer? _clipboardFollowUpPullTimer;
+  String? _lastRemoteClipboard;
+  String? _lastLocalClipboard;
+  String? _lastPushedToRemote;
+  String? _lastPulledToLocal;
+  bool _clipboardBaselineReady = false;
+  bool _clipboardUnsupported = false;
+  bool _pendingInitialLocalPush = false;
+  bool _pendingForceCopy = false;
+  bool _clipboardOpBusy = false;
+  bool _queuedRemotePull = false;
+  bool _queuedLocalPush = false;
+  Completer<void>? _clipboardDrainCompleter;
+
+  bool get _canWriteRemoteClipboard =>
+      _controlEnabled && (_hostStatus?.canControl ?? true);
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+    _coalescer = PointerMoveCoalescer(onEmit: _sendInputEvent);
+    _stageFocus.addListener(_onStageFocusChanged);
+    widget.controller.addListener(_onControllerChanged);
+    _initWeChatGuardListener();
+    unawaited(_initAndConnect());
+  }
+
+  void _initWeChatGuardListener() {
+    if (widget.wechatGuardStream != null) {
+      _wechatStreamSub = widget.wechatGuardStream!.listen((snap) {
+        if (!mounted) return;
+        _wechatSnapshot = snap;
+      });
+    }
+    final shouldBind =
+        widget.enableWeChatBoundsServer ??
+        !Platform.environment.containsKey('FLUTTER_TEST');
+    if (shouldBind) {
+      unawaited(_startWeChatBoundsServer());
+    }
+  }
+
+  Future<void> _startWeChatBoundsServer() async {
+    try {
+      final server = await ServerSocket.bind(
+        InternetAddress.anyIPv4,
+        widget.wechatGuardPort,
+        shared: true,
+      );
+      if (!mounted) {
+        await server.close();
+        return;
+      }
+      _wechatServer = server;
+      _wechatServerSub = server.listen(
+        (client) {
+          _wechatClients.add(client);
+          utf8.decoder
+              .bind(client)
+              .transform(const LineSplitter())
+              .listen(
+                (line) {
+                  if (!mounted) return;
+                  final snap = WeChatGuardSnapshot.tryParseJsonLine(line);
+                  if (snap != null) {
+                    _wechatSnapshot = snap;
+                  }
+                },
+                onError: (Object _) {},
+                onDone: () {
+                  _wechatClients.remove(client);
+                  client.destroy();
+                },
+              );
+        },
+        onError: (Object _) {},
+      );
+    } on Object {
+      // Best-effort LAN TCP listener; safe to ignore if port is unavailable.
+    }
+  }
+
+  Future<void> _stopWeChatBoundsServer() async {
+    _wechatHighlightTimer?.cancel();
+    _wechatHighlightTimer = null;
+    await _wechatStreamSub?.cancel();
+    _wechatStreamSub = null;
+    await _wechatServerSub?.cancel();
+    _wechatServerSub = null;
+    for (final c in List<Socket>.of(_wechatClients)) {
+      c.destroy();
+    }
+    _wechatClients.clear();
+    final srv = _wechatServer;
+    _wechatServer = null;
+    if (srv != null) {
+      try {
+        await srv.close();
+      } on Object {
+        // Ignore close errors.
+      }
+    }
+  }
+
+  bool get _isWeChatForegroundActive {
+    if (!_wechatGuardEnabled) return false;
+    final snap = _wechatSnapshot;
+    if (snap == null || !snap.isFresh(DateTime.now())) return false;
+    return snap.foregroundWeChat;
+  }
+
+  Rect? _hitTestWeChatGuard(int targetDisplayId, double nx, double ny) {
+    if (!_wechatGuardEnabled) return null;
+    final snap = _wechatSnapshot;
+    if (snap == null || !snap.isFresh(DateTime.now())) return null;
+    return snap.hitTestWeChat(
+      displays: _hostStatus?.displays ?? const <ScreenDisplay>[],
+      targetDisplayId: targetDisplayId,
+      nx: nx,
+      ny: ny,
+    );
+  }
+
+  void _notifyWeChatBlocked(String reason, {Rect? rect}) {
+    _wechatHighlightTimer?.cancel();
+    if (!mounted) return;
+    setState(() {
+      _blockedWeChatRect =
+          rect ?? const Rect.fromLTRB(0.22, 0.40, 0.78, 0.60);
+    });
+    _wechatHighlightTimer = Timer(const Duration(milliseconds: 1800), () {
+      if (mounted) setState(() => _blockedWeChatRect = null);
+    });
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      unawaited(_syncLocalToRemoteClipboard());
+    } else if (state == AppLifecycleState.inactive ||
+        state == AppLifecycleState.paused) {
+      unawaited(_syncRemoteToLocalClipboard());
+    }
+  }
+
+  void _onStageFocusChanged() {
+    if (!_stageFocus.hasFocus) {
+      _releaseAllHeldKeys();
+      unawaited(_syncRemoteToLocalClipboard());
+    } else {
+      unawaited(_syncLocalToRemoteClipboard());
+    }
+  }
+
+  void _releaseAllHeldKeys() {
+    if (_heldHidKeys.isEmpty) return;
+    final toRelease = List<int>.of(_heldHidKeys);
+    _heldHidKeys.clear();
+    for (final hid in toRelease) {
+      _coalescer?.add(
+        KeyCodeEvent(
+          hidUsage: hid,
+          down: false,
+          modifiers: KeyModifiers.none,
+        ),
+      );
+    }
+  }
+
+  void _onControllerChanged() {
+    final peer = widget.controller.peer;
+    if (!identical(peer, _connectedPeer)) {
+      unawaited(_reconnectChannel());
+    }
+  }
+
+  Future<void> _initAndConnect() async {
+    try {
+      final viewer = (widget.viewerFactory ?? BaoScreenViewer.new)();
+      final handle = await viewer.initialize();
+      if (!mounted) {
+        await viewer.dispose();
+        return;
+      }
+      setState(() {
+        _viewer = viewer;
+        _textureId = handle.textureId;
+      });
+      await _reconnectChannel();
+    } on Object catch (error) {
+      if (!mounted) return;
+      setState(() {
+        _streamError = '初始化本地 H.264 解码渲染器失败: $error';
+      });
+    }
+  }
+
+  ScreenStreamProfile _profileForPreset(String preset) => switch (preset) {
+    'hd60' => const ScreenStreamProfile(
+      maxWidth: 1920,
+      maxHeight: 1920,
+      fps: 60,
+      bitrateKbps: 6000,
+    ),
+    'hd30' => const ScreenStreamProfile(
+      maxWidth: 1600,
+      maxHeight: 1600,
+      fps: 30,
+      bitrateKbps: 3000,
+    ),
+    _ => const ScreenStreamProfile(
+      maxWidth: 1280,
+      maxHeight: 1280,
+      fps: 20,
+      bitrateKbps: 1500,
+    ),
+  };
+
+  ScreenStreamConfig _currentConfig({bool forceIdr = false}) =>
+      ScreenStreamConfig.fromProfile(
+        mode: _controlEnabled ? ScreenMode.control : ScreenMode.preview,
+        profile: _profileForPreset(_qualityPreset),
+        displayId: _selectedDisplayId,
+        forceIdr: forceIdr,
+      );
+
+  Future<void> _reconnectChannel() async {
+    await _closeChannel();
+    final peer = widget.controller.peer;
+    _connectedPeer = peer;
+    if (peer == null || peer.isClosed || !mounted) return;
+
+    setState(() {
+      _connectingStream = true;
+      _streamError = null;
+      _framesDecoded = 0;
+    });
+
+    try {
+      final ch = await peer.openChannel(
+        'screenStream',
+        _currentConfig(forceIdr: true).toJson(),
+      );
+      if (!mounted || !identical(peer, widget.controller.peer)) {
+        await ch.close();
+        return;
+      }
+      _channel = ch;
+      if (ch.handshake.isNotEmpty) {
+        final st = ScreenHostStatus.fromJson(ch.handshake);
+        _hostStatus = st;
+        _selectedDisplayId = st.activeDisplay;
+        final hw = (ch.handshake['width'] as num?)?.toInt() ?? 0;
+        final hh = (ch.handshake['height'] as num?)?.toInt() ?? 0;
+        if (hw > 0 && hh > 0) {
+          _videoWidth = hw;
+          _videoHeight = hh;
+        }
+      }
+      _channelSub = ch.incoming.listen(
+        _onPacketBytes,
+        onError: (Object err) {
+          if (mounted) setState(() => _streamError = '视频流中断: $err');
+        },
+        onDone: () {
+          if (mounted && identical(_channel, ch)) {
+            setState(() {});
+          }
+        },
+      );
+      _startIdrWatchdog(ch);
+      _startClipboardSync(ch);
+      if (mounted) {
+        setState(() => _connectingStream = false);
+      }
+    } on LinkRemoteException catch (error) {
+      if (!mounted) return;
+      setState(() {
+        _connectingStream = false;
+        _streamError =
+            '被控电脑未允许远程屏幕（请在被控端 BaoCode「设置 → 手机连接」开启远程屏幕预览与控制）: ${error.message}';
+      });
+    } on Object catch (error) {
+      if (!mounted) return;
+      setState(() {
+        _connectingStream = false;
+        _streamError = '连接远程屏幕通道失败: $error';
+      });
+    }
+  }
+
+  void _startIdrWatchdog(LinkChannel ch) {
+    _idrWatchdog?.cancel();
+    _idrWatchdog = Timer.periodic(const Duration(milliseconds: 900), (timer) {
+      if (!mounted || !identical(_channel, ch) || ch.isClosed) {
+        timer.cancel();
+        return;
+      }
+      if (_framesDecoded > 0) {
+        timer.cancel();
+        return;
+      }
+      _pushStreamConfig(forceIdr: true);
+    });
+  }
+
+  void _requestIdrThrottled() {
+    final now = DateTime.now();
+    if (now.difference(_lastIdrRequestAt) < const Duration(milliseconds: 450)) {
+      return;
+    }
+    _lastIdrRequestAt = now;
+    _pushStreamConfig(forceIdr: true);
+  }
+
+  void _onPacketBytes(Uint8List bytes) {
+    final ScreenPacket packet;
+    try {
+      packet = ScreenProtocol.decode(bytes);
+    } on Object {
+      return;
+    }
+    switch (packet) {
+      case final VideoFramePacket packet:
+        final viewer = _viewer;
+        final ch = _channel;
+        if (viewer == null || ch == null) return;
+        _decodeChain = _decodeChain.then((_) async {
+          if (!mounted || !identical(_channel, ch) || ch.isClosed) return;
+          ({bool decoded, int width, int height}) res;
+          try {
+            res = await viewer.feedFrameDetailed(packet.toEncodedFrame());
+          } on Object {
+            res = (decoded: false, width: 0, height: 0);
+          }
+          if (!ch.isClosed) {
+            final nowMs = DateTime.now().millisecondsSinceEpoch & 0xFFFFFFFF;
+            unawaited(
+              ch
+                  .send(
+                    ScreenProtocol.encode(
+                      FrameAckPacket(
+                        lastDecodedSeq: packet.seq,
+                        clientTsMs: nowMs,
+                      ),
+                    ),
+                  )
+                  .catchError((Object _) {}),
+            );
+          }
+          if (!mounted || !identical(_channel, ch)) return;
+          if (!res.decoded) {
+            _requestIdrThrottled();
+            return;
+          }
+          final nextW = res.width > 0
+              ? res.width
+              : (packet.width > 0 ? packet.width : _videoWidth);
+          final nextH = res.height > 0
+              ? res.height
+              : (packet.height > 0 ? packet.height : _videoHeight);
+          final firstFrame = _framesDecoded == 0;
+          _framesDecoded++;
+          if (firstFrame || nextW != _videoWidth || nextH != _videoHeight) {
+            setState(() {
+              _videoWidth = nextW;
+              _videoHeight = nextH;
+            });
+            if (firstFrame && !_textSendFocus.hasFocus) {
+              WidgetsBinding.instance.addPostFrameCallback((_) {
+                if (mounted && !_textSendFocus.hasFocus) {
+                  _stageFocus.requestFocus();
+                }
+              });
+            }
+          }
+        });
+      case StatusJsonPacket(:final status):
+        if (mounted) {
+          setState(() {
+            _hostStatus = status;
+            _selectedDisplayId = status.activeDisplay;
+          });
+        }
+      default:
+        break;
+    }
+  }
+
+  void _pushStreamConfig({bool forceIdr = false}) {
+    final ch = _channel;
+    if (ch == null || ch.isClosed) return;
+    final pkt = StreamConfigPacket(config: _currentConfig(forceIdr: forceIdr));
+    unawaited(ch.send(ScreenProtocol.encode(pkt)).catchError((Object _) {}));
+  }
+
+  void _sendInputEvent(ScreenInputEvent event) {
+    if (!_controlEnabled) return;
+    final ch = _channel;
+    if (ch == null || ch.isClosed) return;
+    unawaited(ch.send(event.toWirePacket()).catchError((Object _) {}));
+  }
+
+  ScreenPointerButton _mapButtons(int buttons) {
+    if ((buttons & gestures.kSecondaryMouseButton) != 0) {
+      return ScreenPointerButton.right;
+    }
+    if ((buttons & gestures.kMiddleMouseButton) != 0) {
+      return ScreenPointerButton.middle;
+    }
+    return ScreenPointerButton.left;
+  }
+
+  int _currentModifiers() {
+    final pressed = HardwareKeyboard.instance.logicalKeysPressed;
+    var mods = KeyModifiers.none;
+    if (pressed.contains(LogicalKeyboardKey.controlLeft) ||
+        pressed.contains(LogicalKeyboardKey.controlRight)) {
+      mods |= KeyModifiers.ctrl;
+    }
+    if (pressed.contains(LogicalKeyboardKey.shiftLeft) ||
+        pressed.contains(LogicalKeyboardKey.shiftRight)) {
+      mods |= KeyModifiers.shift;
+    }
+    if (pressed.contains(LogicalKeyboardKey.altLeft) ||
+        pressed.contains(LogicalKeyboardKey.altRight)) {
+      mods |= KeyModifiers.alt;
+    }
+    if (pressed.contains(LogicalKeyboardKey.metaLeft) ||
+        pressed.contains(LogicalKeyboardKey.metaRight)) {
+      mods |= KeyModifiers.meta;
+    }
+    return mods;
+  }
+
+  KeyEventResult _onKeyEvent(FocusNode node, KeyEvent event) {
+    if (!_controlEnabled || _textSendFocus.hasFocus) {
+      return KeyEventResult.ignored;
+    }
+    final isDown = event is KeyDownEvent || event is KeyRepeatEvent;
+    final isUp = event is KeyUpEvent;
+    if (!isDown && !isUp) {
+      return KeyEventResult.ignored;
+    }
+    if (isDown && _isWeChatForegroundActive) {
+      final hidCheck =
+          HidKeys.fromPhysicalKey(event.physicalKey) ??
+          HidKeys.fromLogicalKey(event.logicalKey);
+      if (hidCheck != null) {
+        _swallowedKeyUps.add(hidCheck);
+      }
+      _notifyWeChatBlocked('远端前台为微信，已拦截键盘输入防踢线');
+      return KeyEventResult.handled;
+    }
+    final hid =
+        HidKeys.fromPhysicalKey(event.physicalKey) ??
+        HidKeys.fromLogicalKey(event.logicalKey);
+    if (hid == null) {
+      final ch = event.character;
+      if (event is KeyDownEvent &&
+          ch != null &&
+          ch.isNotEmpty &&
+          ch.runes.every((r) => r >= 0x20 && r != 0x7F)) {
+        _coalescer?.add(UnicodeTextEvent(text: ch));
+        return KeyEventResult.handled;
+      }
+      return KeyEventResult.ignored;
+    }
+    if (isUp && _swallowedKeyUps.remove(hid)) {
+      _heldHidKeys.remove(hid);
+      return KeyEventResult.handled;
+    }
+    final mods = isDown ? _currentModifiers() : KeyModifiers.none;
+    if (isDown) {
+      final isCtrlOnly =
+          (mods & KeyModifiers.ctrl) != 0 &&
+          (mods & (KeyModifiers.alt | KeyModifiers.meta | KeyModifiers.shift)) ==
+              0;
+      final isShiftOnly =
+          (mods & KeyModifiers.shift) != 0 &&
+          (mods & (KeyModifiers.ctrl | KeyModifiers.alt | KeyModifiers.meta)) ==
+              0;
+      if (hid == HidKeys.v && isCtrlOnly) {
+        _swallowedKeyUps.add(hid);
+        unawaited(_pasteWithSync(reassertModifiers: true));
+        return KeyEventResult.handled;
+      }
+      if (hid == HidKeys.insert && isShiftOnly) {
+        _swallowedKeyUps.add(hid);
+        unawaited(_pasteShiftInsertWithSync());
+        return KeyEventResult.handled;
+      }
+      _heldHidKeys.add(hid);
+      if (event is KeyDownEvent) {
+        final hasCopyMod =
+            (mods & (KeyModifiers.ctrl | KeyModifiers.meta)) != 0;
+        final isCopyKey =
+            (hasCopyMod &&
+                (hid == HidKeys.c ||
+                    hid == HidKeys.x ||
+                    hid == HidKeys.insert)) ||
+            (isShiftOnly && hid == HidKeys.delete);
+        if (isCopyKey) {
+          _pendingInitialLocalPush = false;
+          _scheduleRemoteClipboardPull(forceCopy: true);
+        }
+      }
+    } else {
+      _heldHidKeys.remove(hid);
+    }
+    _coalescer?.add(
+      KeyCodeEvent(
+        hidUsage: hid,
+        down: isDown,
+        modifiers: mods,
+      ),
+    );
+    return KeyEventResult.handled;
+  }
+
+  void _tapHidKey(int hidUsage) {
+    _coalescer?.add(
+      KeyCodeEvent(
+        hidUsage: hidUsage,
+        down: true,
+        modifiers: KeyModifiers.none,
+      ),
+    );
+    _coalescer?.add(
+      KeyCodeEvent(
+        hidUsage: hidUsage,
+        down: false,
+        modifiers: KeyModifiers.none,
+      ),
+    );
+  }
+
+  void _showNotice(String text) {
+    _noticeTimer?.cancel();
+    if (!mounted) return;
+    setState(() => _clipboardNotice = text);
+    _noticeTimer = Timer(const Duration(seconds: 2), () {
+      if (mounted) setState(() => _clipboardNotice = null);
+    });
+  }
+
+  static String _normEol(String s) => s.replaceAll('\r\n', '\n');
+
+  void _startClipboardSync(LinkChannel ch) {
+    _cancelClipboardTimers();
+    _clipboardBaselineReady = false;
+    _clipboardUnsupported = false;
+    _lastRemoteClipboard = null;
+    _lastLocalClipboard = null;
+    _lastPushedToRemote = null;
+    _lastPulledToLocal = null;
+    _pendingInitialLocalPush = false;
+    _pendingForceCopy = false;
+    unawaited(_syncRemoteToLocalClipboard());
+    _clipboardPollTimer = Timer.periodic(const Duration(milliseconds: 1000), (
+      timer,
+    ) {
+      if (!mounted ||
+          !identical(_channel, ch) ||
+          ch.isClosed ||
+          _clipboardUnsupported) {
+        timer.cancel();
+        return;
+      }
+      unawaited(_syncRemoteToLocalClipboard());
+    });
+  }
+
+  void _cancelClipboardTimers() {
+    _clipboardPollTimer?.cancel();
+    _clipboardPollTimer = null;
+    _clipboardFastPullTimer?.cancel();
+    _clipboardFastPullTimer = null;
+    _clipboardFollowUpPullTimer?.cancel();
+    _clipboardFollowUpPullTimer = null;
+    _queuedRemotePull = false;
+    _queuedLocalPush = false;
+    _pendingForceCopy = false;
+  }
+
+  void _scheduleRemoteClipboardPull({bool forceCopy = false}) {
+    if (_clipboardUnsupported) return;
+    if (forceCopy) _pendingForceCopy = true;
+    _clipboardFastPullTimer?.cancel();
+    _clipboardFollowUpPullTimer?.cancel();
+    _clipboardFastPullTimer = Timer(const Duration(milliseconds: 90), () {
+      if (!mounted) return;
+      unawaited(_syncRemoteToLocalClipboard(forceCopy: _pendingForceCopy));
+    });
+    _clipboardFollowUpPullTimer = Timer(const Duration(milliseconds: 320), () {
+      if (!mounted) return;
+      final force = _pendingForceCopy;
+      _pendingForceCopy = false;
+      unawaited(_syncRemoteToLocalClipboard(forceCopy: force));
+    });
+  }
+
+  Future<String> _safeReadLocalClipboard() async {
+    try {
+      final data = await Clipboard.getData(Clipboard.kTextPlain);
+      return data?.text ?? '';
+    } on Object {
+      return '';
+    }
+  }
+
+  Future<bool> _safeWriteLocalClipboard(String text) async {
+    try {
+      await Clipboard.setData(ClipboardData(text: text));
+      return true;
+    } on Object {
+      return false;
+    }
+  }
+
+  Future<String?> _readRemoteClipboardRaw(LinkPeer peer) async {
+    if (peer.isClosed || _clipboardUnsupported) return null;
+    try {
+      final res = await peer.call(
+        LinkMethods.screenClipboardRead,
+        const {},
+        const Duration(seconds: 4),
+      );
+      if (res case {'text': final String text}) {
+        return text;
+      }
+      return '';
+    } on LinkRemoteException catch (e) {
+      if (e.code == 'unknown' || e.code == LinkErrors.unsupported) {
+        _clipboardUnsupported = true;
+        _clipboardPollTimer?.cancel();
+        _clipboardPollTimer = null;
+      }
+      return null;
+    } on Object {
+      return null;
+    }
+  }
+
+  Future<bool> _writeRemoteClipboardRaw(
+    LinkPeer peer,
+    String text, {
+    bool paste = false,
+  }) async {
+    if (peer.isClosed || _clipboardUnsupported || !_canWriteRemoteClipboard) {
+      return false;
+    }
+    try {
+      final res = await peer.call(
+        LinkMethods.screenClipboardWrite,
+        {
+          'text': text,
+          if (paste) 'paste': true,
+        },
+        const Duration(seconds: 4),
+      );
+      return switch (res) {
+        {'ok': final bool ok} => ok,
+        _ => true,
+      };
+    } on LinkRemoteException catch (e) {
+      if (e.code == 'unknown' || e.code == LinkErrors.unsupported) {
+        _clipboardUnsupported = true;
+      }
+      return false;
+    } on Object {
+      return false;
+    }
+  }
+
+  Future<bool> _ensureClipboardBaselineLocked(
+    LinkPeer peer,
+    LinkChannel ch,
+  ) async {
+    if (_clipboardBaselineReady) return true;
+    final local = await _safeReadLocalClipboard();
+    final remote = await _readRemoteClipboardRaw(peer);
+    if (!mounted || !identical(_channel, ch) || ch.isClosed || remote == null) {
+      return false;
+    }
+    _lastLocalClipboard = local;
+    _lastRemoteClipboard = remote;
+    if (local.isNotEmpty && _normEol(local) != _normEol(remote)) {
+      if (_canWriteRemoteClipboard) {
+        final ok = await _writeRemoteClipboardRaw(peer, local);
+        if (!mounted || !identical(_channel, ch) || ch.isClosed) return false;
+        if (ok) {
+          _lastPushedToRemote = local;
+          _lastRemoteClipboard = local;
+          _pendingInitialLocalPush = false;
+        } else {
+          _pendingInitialLocalPush = true;
+        }
+      } else {
+        _pendingInitialLocalPush = true;
+      }
+    } else if (local.isEmpty && remote.isNotEmpty) {
+      if (await _safeWriteLocalClipboard(remote)) {
+        _lastPulledToLocal = remote;
+        _lastLocalClipboard = remote;
+      }
+    }
+    _clipboardBaselineReady = true;
+    return true;
+  }
+
+  Future<void> _syncRemoteToLocalClipboard({bool forceCopy = false}) async {
+    if (_clipboardUnsupported) return;
+    if (forceCopy) _pendingForceCopy = true;
+    _queuedRemotePull = true;
+    await _drainClipboardQueue();
+  }
+
+  Future<void> _syncLocalToRemoteClipboard() async {
+    if (_clipboardUnsupported) return;
+    _queuedLocalPush = true;
+    await _drainClipboardQueue();
+  }
+
+  Future<void> _drainClipboardQueue() async {
+    if (_clipboardOpBusy) {
+      return _clipboardDrainCompleter?.future ?? Future<void>.value();
+    }
+    final ch = _channel;
+    final peer = widget.controller.peer;
+    if (!mounted ||
+        ch == null ||
+        ch.isClosed ||
+        peer == null ||
+        peer.isClosed ||
+        _clipboardUnsupported) {
+      _queuedRemotePull = false;
+      _queuedLocalPush = false;
+      return;
+    }
+    _clipboardOpBusy = true;
+    final completer = Completer<void>();
+    _clipboardDrainCompleter = completer;
+    try {
+      while ((_queuedRemotePull || _queuedLocalPush) &&
+          mounted &&
+          identical(_channel, ch) &&
+          !ch.isClosed &&
+          identical(widget.controller.peer, peer) &&
+          !peer.isClosed &&
+          !_clipboardUnsupported) {
+        if (!_clipboardBaselineReady) {
+          final ok = await _ensureClipboardBaselineLocked(peer, ch);
+          if (!ok) {
+            _queuedRemotePull = false;
+            _queuedLocalPush = false;
+            break;
+          }
+        }
+
+        if (_queuedRemotePull) {
+          _queuedRemotePull = false;
+          final forceCopy = _pendingForceCopy;
+          final remote = await _readRemoteClipboardRaw(peer);
+          if (!mounted || !identical(_channel, ch) || ch.isClosed) break;
+          if (remote != null) {
+            final isEchoOfPush =
+                _lastPushedToRemote != null &&
+                _normEol(remote) == _normEol(_lastPushedToRemote!);
+            if (isEchoOfPush && !forceCopy) {
+              _lastRemoteClipboard = remote;
+            } else {
+              final changedOnRemote = remote != _lastRemoteClipboard;
+              final differsFromLocal =
+                  _normEol(remote) != _normEol(_lastLocalClipboard ?? '');
+              if (changedOnRemote || (forceCopy && differsFromLocal)) {
+                _lastRemoteClipboard = remote;
+                _lastPushedToRemote = null;
+                _pendingInitialLocalPush = false;
+                if (remote.isNotEmpty) {
+                  _pendingForceCopy = false;
+                  if (await _safeWriteLocalClipboard(remote)) {
+                    _lastPulledToLocal = remote;
+                    _lastLocalClipboard = remote;
+                    _showNotice('已同步远端剪贴板');
+                  }
+                }
+              }
+            }
+          }
+        }
+
+        if (_queuedLocalPush) {
+          _queuedLocalPush = false;
+          final local = await _safeReadLocalClipboard();
+          if (!mounted || !identical(_channel, ch) || ch.isClosed) break;
+          final isEchoOfPull =
+              _lastPulledToLocal != null &&
+              _normEol(local) == _normEol(_lastPulledToLocal!);
+          if (isEchoOfPull) {
+            _lastLocalClipboard = local;
+          } else {
+            final changedLocally = local != _lastLocalClipboard;
+            if (changedLocally || _pendingInitialLocalPush) {
+              _lastLocalClipboard = local;
+              _lastPulledToLocal = null;
+              if (local.isNotEmpty) {
+                if (_canWriteRemoteClipboard) {
+                  final ok = await _writeRemoteClipboardRaw(peer, local);
+                  if (!mounted || !identical(_channel, ch) || ch.isClosed) {
+                    break;
+                  }
+                  if (ok) {
+                    _lastPushedToRemote = local;
+                    _lastRemoteClipboard = local;
+                    _pendingInitialLocalPush = false;
+                  } else {
+                    _pendingInitialLocalPush = true;
+                  }
+                } else {
+                  _pendingInitialLocalPush = true;
+                }
+              } else {
+                _pendingInitialLocalPush = false;
+              }
+            }
+          }
+        }
+      }
+    } finally {
+      _clipboardOpBusy = false;
+      _clipboardDrainCompleter = null;
+      if (!completer.isCompleted) {
+        completer.complete();
+      }
+    }
+  }
+
+  void _reassertHeldModifiers() {
+    for (final modHid in const [
+      HidKeys.controlLeft,
+      HidKeys.controlRight,
+      HidKeys.shiftLeft,
+      HidKeys.shiftRight,
+      HidKeys.altLeft,
+      HidKeys.altRight,
+      HidKeys.metaLeft,
+      HidKeys.metaRight,
+    ]) {
+      if (_heldHidKeys.contains(modHid)) {
+        _coalescer?.add(
+          KeyCodeEvent(
+            hidUsage: modHid,
+            down: true,
+            modifiers: KeyModifiers.none,
+          ),
+        );
+      }
+    }
+  }
+
+  Future<void> _pasteWithSync({bool reassertModifiers = false}) async {
+    if (!_controlEnabled) return;
+    await _syncLocalToRemoteClipboard();
+    if (!mounted || !_controlEnabled) return;
+    _coalescer?.add(const ShortcutEvent(shortcut: ScreenShortcut.paste));
+    if (reassertModifiers) {
+      _reassertHeldModifiers();
+    }
+  }
+
+  Future<void> _pasteShiftInsertWithSync() async {
+    if (!_controlEnabled) return;
+    await _syncLocalToRemoteClipboard();
+    if (!mounted || !_controlEnabled) return;
+    _coalescer?.add(
+      const KeyCodeEvent(
+        hidUsage: HidKeys.insert,
+        down: true,
+        modifiers: KeyModifiers.shift,
+      ),
+    );
+    _coalescer?.add(
+      const KeyCodeEvent(
+        hidUsage: HidKeys.insert,
+        down: false,
+        modifiers: KeyModifiers.shift,
+      ),
+    );
+    _reassertHeldModifiers();
+  }
+
+  void _handleToolbarShortcut(ScreenShortcut sc) {
+    if (_isWeChatForegroundActive) {
+      _notifyWeChatBlocked('远端前台为微信，已拦截快捷键防踢线');
+      return;
+    }
+    if (sc == ScreenShortcut.copy) {
+      _pendingInitialLocalPush = false;
+      _coalescer?.add(const ShortcutEvent(shortcut: ScreenShortcut.copy));
+      _scheduleRemoteClipboardPull(forceCopy: true);
+      _stageFocus.requestFocus();
+      return;
+    }
+    if (sc == ScreenShortcut.paste) {
+      _stageFocus.requestFocus();
+      unawaited(_pasteWithSync());
+      return;
+    }
+    _coalescer?.add(ShortcutEvent(shortcut: sc));
+    _stageFocus.requestFocus();
+  }
+
+  Future<void> _pullRemoteClipboard() async {
+    final peer = widget.controller.peer;
+    if (peer == null || peer.isClosed) return;
+    try {
+      final res = await peer.call(
+        LinkMethods.screenClipboardRead,
+        const {},
+        const Duration(seconds: 4),
+      );
+      if (res case {'text': final String text} when text.isNotEmpty) {
+        await Clipboard.setData(ClipboardData(text: text));
+        _lastRemoteClipboard = text;
+        _lastLocalClipboard = text;
+        _lastPulledToLocal = text;
+        _lastPushedToRemote = null;
+        _pendingInitialLocalPush = false;
+        _showNotice('已拉取远端剪贴板');
+      } else {
+        _showNotice('远端剪贴板为空');
+      }
+    } on Object {
+      _showNotice('拉取剪贴板失败');
+    }
+  }
+
+  Future<void> _pushLocalClipboard({bool paste = false}) async {
+    if (paste && _isWeChatForegroundActive) {
+      _notifyWeChatBlocked('远端前台为微信，已拦截远程粘贴防踢线');
+      return;
+    }
+    final peer = widget.controller.peer;
+    if (peer == null || peer.isClosed) return;
+    final data = await Clipboard.getData(Clipboard.kTextPlain);
+    final text = data?.text ?? '';
+    if (text.isEmpty) {
+      _showNotice('本地剪贴板为空');
+      return;
+    }
+    try {
+      await peer.call(
+        LinkMethods.screenClipboardWrite,
+        {
+          'text': text,
+          if (paste) 'paste': true,
+        },
+        const Duration(seconds: 4),
+      );
+      _lastLocalClipboard = text;
+      _lastRemoteClipboard = text;
+      _lastPushedToRemote = text;
+      _lastPulledToLocal = null;
+      _pendingInitialLocalPush = false;
+      _showNotice(paste ? '已同步并粘贴到远端' : '已同步到远端剪贴板');
+    } on Object {
+      _showNotice('同步剪贴板失败');
+    }
+  }
+
+  Future<void> _closeChannel() async {
+    _idrWatchdog?.cancel();
+    _idrWatchdog = null;
+    _cancelClipboardTimers();
+    _releaseAllHeldKeys();
+    _swallowedKeyUps.clear();
+    _swallowedWeChatPointers.clear();
+    _pressedButtons.clear();
+    await _channelSub?.cancel();
+    _channelSub = null;
+    final ch = _channel;
+    _channel = null;
+    if (ch != null && !ch.isClosed) {
+      await ch.close();
+    }
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    widget.controller.removeListener(_onControllerChanged);
+    _stageFocus.removeListener(_onStageFocusChanged);
+    _idrWatchdog?.cancel();
+    _cancelClipboardTimers();
+    _noticeTimer?.cancel();
+    _wechatHighlightTimer?.cancel();
+    unawaited(_stopWeChatBoundsServer());
+    _releaseAllHeldKeys();
+    _swallowedKeyUps.clear();
+    _swallowedWeChatPointers.clear();
+    _coalescer?.dispose();
+    _stageFocus.dispose();
+    _textSendFocus.dispose();
+    _textSendController.dispose();
+    unawaited(_closeChannel());
+    final v = _viewer;
+    _viewer = null;
+    if (v != null) unawaited(v.dispose());
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final displays = _hostStatus?.displays ?? const <ScreenDisplay>[];
+    final canHostControl = _hostStatus?.canControl ?? true;
+    final localYielding = _hostStatus?.localInputActive ?? false;
+    final activeDisplayId = _selectedDisplayId ?? _hostStatus?.activeDisplay ?? 0;
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        // Remote Screen Control Toolbar
+        Container(
+          height: 38,
+          padding: const EdgeInsets.symmetric(horizontal: 12),
+          decoration: BoxDecoration(
+            color: AppColors.sidebarSurface,
+            border: Border(
+              bottom: BorderSide(color: AppColors.border),
+            ),
+          ),
+          child: SingleChildScrollView(
+            scrollDirection: Axis.horizontal,
+            child: Row(
+              children: [
+                const Icon(
+                  Codicons.deviceDesktop,
+                  size: 14,
+                  color: Color(0xFF38BDF8),
+                ),
+                const SizedBox(width: 8),
+                Text(
+                  '$_videoWidth×$_videoHeight',
+                  style: TextStyle(
+                    color: AppColors.textMuted,
+                    fontSize: 11.5,
+                    fontFamily: AppFonts.mono,
+                  ),
+                ),
+                const SizedBox(width: 10),
+                if (displays.length > 1) ...[
+                  for (var i = 0; i < displays.length; i++)
+                    Padding(
+                      padding: const EdgeInsets.only(right: 6),
+                      child: _ScreenToolChip(
+                        label: displays[i].name.isEmpty
+                            ? '屏幕 ${i + 1}'
+                            : displays[i].name,
+                        active: displays[i].id == activeDisplayId,
+                        onTap: () {
+                          setState(() => _selectedDisplayId = displays[i].id);
+                          _pushStreamConfig(forceIdr: true);
+                        },
+                      ),
+                    ),
+                ],
+                _ScreenToolChip(
+                  label: !canHostControl
+                      ? '被控端仅观看'
+                      : (_controlEnabled ? '键鼠直控: 开' : '仅观看'),
+                  active: _controlEnabled && canHostControl,
+                  onTap: () {
+                    setState(() => _controlEnabled = !_controlEnabled);
+                    _pushStreamConfig();
+                    if (_controlEnabled) {
+                      _stageFocus.requestFocus();
+                      unawaited(_syncLocalToRemoteClipboard());
+                    }
+                  },
+                ),
+                const SizedBox(width: 6),
+                _ScreenToolChip(
+                  label: _wechatGuardEnabled ? '微信防误触: 开' : '微信防误触: 关',
+                  active: _wechatGuardEnabled,
+                  onTap: () {
+                    setState(() {
+                      _wechatGuardEnabled = !_wechatGuardEnabled;
+                      if (!_wechatGuardEnabled) {
+                        _blockedWeChatRect = null;
+                      }
+                    });
+                    if (_controlEnabled) _stageFocus.requestFocus();
+                  },
+                ),
+                if (localYielding) ...[
+                  const SizedBox(width: 6),
+                  const Text(
+                    '远端本机操作中',
+                    style: TextStyle(
+                      color: Color(0xFFF59E0B),
+                      fontSize: 11,
+                      fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ],
+                const SizedBox(width: 6),
+                for (final (id, label) in const [
+                  ('hd60', '1080p 60fps'),
+                  ('hd30', '高清 30fps'),
+                  ('eco', '流畅省流'),
+                ])
+                  Padding(
+                    padding: const EdgeInsets.only(right: 4),
+                    child: _ScreenToolChip(
+                      label: label,
+                      active: _qualityPreset == id,
+                      onTap: () {
+                        setState(() => _qualityPreset = id);
+                        _pushStreamConfig(forceIdr: true);
+                      },
+                    ),
+                  ),
+                const SizedBox(width: 10),
+                for (final (sc, label) in const [
+                  (ScreenShortcut.escape, 'Esc'),
+                  (ScreenShortcut.tab, 'Tab'),
+                  (ScreenShortcut.copy, '复制'),
+                  (ScreenShortcut.paste, '粘贴'),
+                  (ScreenShortcut.undo, '撤销'),
+                ])
+                  Padding(
+                    padding: const EdgeInsets.only(right: 4),
+                    child: _ScreenToolChip(
+                      label: label,
+                      onTap: () => _handleToolbarShortcut(sc),
+                    ),
+                  ),
+                Padding(
+                  padding: const EdgeInsets.only(right: 4),
+                  child: _ScreenToolChip(
+                    label: 'Win',
+                    onTap: () {
+                      if (_isWeChatForegroundActive) {
+                        _notifyWeChatBlocked('远端前台为微信，已拦截按键防踢线');
+                        return;
+                      }
+                      _tapHidKey(HidKeys.metaLeft);
+                      _stageFocus.requestFocus();
+                    },
+                  ),
+                ),
+                _ScreenToolChip(
+                  label: '粘贴本地剪贴板',
+                  onTap: () => _pushLocalClipboard(paste: true),
+                ),
+                const SizedBox(width: 4),
+                _ScreenToolChip(
+                  label: '拉取剪贴板',
+                  onTap: _pullRemoteClipboard,
+                ),
+                const SizedBox(width: 4),
+                _ScreenToolChip(
+                  label: '刷新画面',
+                  onTap: _reconnectChannel,
+                ),
+                if (_clipboardNotice != null) ...[
+                  const SizedBox(width: 8),
+                  Text(
+                    _clipboardNotice!,
+                    style: const TextStyle(
+                      color: Color(0xFF38BDF8),
+                      fontSize: 11,
+                    ),
+                  ),
+                ],
+              ],
+            ),
+          ),
+        ),
+
+        // Main H.264 GPU Video Stage
+        Expanded(
+          child: Container(
+            color: const Color(0xFF05080F),
+            alignment: Alignment.center,
+            child: _buildStageBody(activeDisplayId),
+          ),
+        ),
+
+        // Bottom Direct Unicode / IME Text Injection Bar
+        Container(
+          height: 36,
+          padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+          decoration: BoxDecoration(
+            color: AppColors.sidebarSurface,
+            border: Border(top: BorderSide(color: AppColors.border)),
+          ),
+          child: Row(
+            children: [
+              Text(
+                '中文 / 文本直输:',
+                style: TextStyle(color: AppColors.textMuted, fontSize: 11.5),
+              ),
+              const SizedBox(width: 8),
+              Expanded(
+                child: TextField(
+                  controller: _textSendController,
+                  focusNode: _textSendFocus,
+                  style: TextStyle(color: AppColors.textPrimary, fontSize: 12),
+                  decoration: InputDecoration(
+                    hintText: '输入中文或整段文字按回车直接注入远端光标位置…',
+                    hintStyle: TextStyle(
+                      color: AppColors.textFaint,
+                      fontSize: 11.5,
+                    ),
+                    isDense: true,
+                    contentPadding: const EdgeInsets.symmetric(
+                      horizontal: 8,
+                      vertical: 6,
+                    ),
+                    filled: true,
+                    fillColor: AppColors.windowCanvas,
+                    border: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(5),
+                      borderSide: BorderSide(color: AppColors.border),
+                    ),
+                  ),
+                  onSubmitted: (text) {
+                    if (text.isEmpty) return;
+                    if (_isWeChatForegroundActive) {
+                      _notifyWeChatBlocked('远端前台为微信，已拦截文本注入防踢线');
+                      return;
+                    }
+                    _coalescer?.add(UnicodeTextEvent(text: text));
+                    _textSendController.clear();
+                    _stageFocus.requestFocus();
+                  },
+                ),
+              ),
+            ],
+          ),
+        ),
+      ],
+    );
+  }
+
+  Widget _buildStageBody(int targetDisplayId) {
+    if (_streamError != null) {
+      return Padding(
+        padding: const EdgeInsets.all(24),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const Icon(Codicons.warning, size: 28, color: Color(0xFFF59E0B)),
+            const SizedBox(height: 12),
+            Text(
+              _streamError!,
+              textAlign: TextAlign.center,
+              style: TextStyle(color: AppColors.textPrimary, fontSize: 13),
+            ),
+            const SizedBox(height: 14),
+            _ScreenToolChip(
+              label: '重试连接远程屏幕',
+              active: true,
+              onTap: _reconnectChannel,
+            ),
+          ],
+        ),
+      );
+    }
+
+    if (_connectingStream || _textureId == null || _framesDecoded == 0) {
+      return Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          const SizedBox(
+            width: 22,
+            height: 22,
+            child: CircularProgressIndicator(strokeWidth: 2),
+          ),
+          const SizedBox(height: 12),
+          Text(
+            _connectingStream ? '正在建立 H.264 远程桌面通道…' : '正在解码首帧远程画面…',
+            style: TextStyle(color: AppColors.textMuted, fontSize: 12.5),
+          ),
+        ],
+      );
+    }
+
+    final aspect = _videoHeight > 0 ? _videoWidth / _videoHeight : 16 / 9;
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        var w = constraints.maxWidth;
+        var h = w / aspect;
+        if (h > constraints.maxHeight) {
+          h = constraints.maxHeight;
+          w = h * aspect;
+        }
+        if (w <= 0 || h <= 0) return const SizedBox.shrink();
+
+        (double, double) norm(Offset local) => (
+          (local.dx / w).clamp(0.0, 1.0),
+          (local.dy / h).clamp(0.0, 1.0),
+        );
+
+        return Focus(
+          focusNode: _stageFocus,
+          autofocus: true,
+          onKeyEvent: _onKeyEvent,
+          child: SizedBox(
+            width: w,
+            height: h,
+            child: MouseRegion(
+              onEnter: (_) => unawaited(_syncLocalToRemoteClipboard()),
+              onExit: (_) => unawaited(_syncRemoteToLocalClipboard()),
+              child: Listener(
+                behavior: HitTestBehavior.opaque,
+              onPointerHover: (e) {
+                final (nx, ny) = norm(e.localPosition);
+                _coalescer?.add(
+                  PointerMoveAbsEvent(
+                    displayId: targetDisplayId,
+                    x: nx,
+                    y: ny,
+                  ),
+                );
+              },
+              onPointerMove: (e) {
+                final (nx, ny) = norm(e.localPosition);
+                _coalescer?.add(
+                  PointerMoveAbsEvent(
+                    displayId: targetDisplayId,
+                    x: nx,
+                    y: ny,
+                  ),
+                );
+              },
+              onPointerDown: (e) {
+                _stageFocus.requestFocus();
+                final (nx, ny) = norm(e.localPosition);
+                if (_controlEnabled) {
+                  final wxRect = _hitTestWeChatGuard(targetDisplayId, nx, ny);
+                  if (wxRect != null) {
+                    _swallowedWeChatPointers.add(e.pointer);
+                    _notifyWeChatBlocked(
+                      '已拦截微信窗口点击（防踢线保护中，可点「微信防误触」临时关闭）',
+                      rect: wxRect,
+                    );
+                    return;
+                  }
+                }
+                final btn = _mapButtons(e.buttons);
+                if (btn == ScreenPointerButton.right) {
+                  unawaited(_syncLocalToRemoteClipboard());
+                }
+                _pressedButtons[e.pointer] = btn;
+                _coalescer?.add(
+                  PointerButtonEvent(
+                    displayId: targetDisplayId,
+                    button: btn,
+                    down: true,
+                    x: nx,
+                    y: ny,
+                  ),
+                );
+              },
+              onPointerUp: (e) {
+                if (_swallowedWeChatPointers.remove(e.pointer)) {
+                  return;
+                }
+                final btn =
+                    _pressedButtons.remove(e.pointer) ?? ScreenPointerButton.left;
+                final (nx, ny) = norm(e.localPosition);
+                _coalescer?.add(
+                  PointerButtonEvent(
+                    displayId: targetDisplayId,
+                    button: btn,
+                    down: false,
+                    x: nx,
+                    y: ny,
+                  ),
+                );
+                if (_controlEnabled) {
+                  _scheduleRemoteClipboardPull();
+                }
+              },
+              onPointerCancel: (e) {
+                if (_swallowedWeChatPointers.remove(e.pointer)) {
+                  return;
+                }
+                final btn = _pressedButtons.remove(e.pointer);
+                if (btn == null) return;
+                final (nx, ny) = norm(e.localPosition);
+                _coalescer?.add(
+                  PointerButtonEvent(
+                    displayId: targetDisplayId,
+                    button: btn,
+                    down: false,
+                    x: nx,
+                    y: ny,
+                  ),
+                );
+              },
+              onPointerSignal: (signal) {
+                if (signal is gestures.PointerScrollEvent) {
+                  final (nx, ny) = norm(signal.localPosition);
+                  if (_controlEnabled) {
+                    final wxRect = _hitTestWeChatGuard(targetDisplayId, nx, ny);
+                    if (wxRect != null) {
+                      _notifyWeChatBlocked(
+                        '已拦截微信窗口滚轮操作（防踢线保护中）',
+                        rect: wxRect,
+                      );
+                      return;
+                    }
+                  }
+                  // Normalize Flutter desktop pixel scroll deltas to Win32
+                  // WHEEL_DELTA (120) notches expected by native injectors.
+                  _coalescer?.add(
+                    PointerScrollEvent(
+                      displayId: targetDisplayId,
+                      dx: signal.scrollDelta.dx / 120.0,
+                      dy: -signal.scrollDelta.dy / 120.0,
+                    ),
+                  );
+                }
+              },
+                child: Stack(
+                  fit: StackFit.expand,
+                  children: [
+                    Texture(textureId: _textureId!),
+                    if (_wechatGuardEnabled && _blockedWeChatRect != null)
+                      Positioned(
+                        left: _blockedWeChatRect!.left * w,
+                        top: _blockedWeChatRect!.top * h,
+                        width: (_blockedWeChatRect!.width * w).clamp(40.0, w),
+                        height: (_blockedWeChatRect!.height * h).clamp(32.0, h),
+                        child: IgnorePointer(
+                          child: Container(
+                            decoration: BoxDecoration(
+                              color: const Color(0xFFF59E0B).withValues(
+                                alpha: 0.14,
+                              ),
+                              border: Border.all(
+                                color: const Color(0xFFF59E0B),
+                                width: 2,
+                              ),
+                              borderRadius: BorderRadius.circular(6),
+                            ),
+                            alignment: Alignment.topCenter,
+                            padding: const EdgeInsets.only(top: 10),
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 10,
+                                vertical: 4,
+                              ),
+                              decoration: BoxDecoration(
+                                color: const Color(0xEB111827),
+                                borderRadius: BorderRadius.circular(6),
+                                border: Border.all(
+                                  color: const Color(0xFFF59E0B),
+                                ),
+                              ),
+                              child: const Text(
+                                '已拦截微信窗口操作（防踢线保护中，可点顶部「微信防误触」临时关闭）',
+                                style: TextStyle(
+                                  color: Color(0xFFFDE68A),
+                                  fontSize: 11.5,
+                                  fontWeight: FontWeight.w600,
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                  ],
+                ),
+              ),
+            ),
+          ),
+        );
+      },
+    );
+  }
+}
+
+class _ScreenToolChip extends StatelessWidget {
+  const _ScreenToolChip({
+    required this.label,
+    required this.onTap,
+    this.active = false,
+  });
+
+  final String label;
+  final VoidCallback onTap;
+  final bool active;
+
+  @override
+  Widget build(BuildContext context) {
+    return GestureDetector(
+      onTap: onTap,
+      child: MouseRegion(
+        cursor: SystemMouseCursors.click,
+        child: Container(
+          padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 3),
+          decoration: BoxDecoration(
+            color: active
+                ? const Color(0xFF38BDF8).withValues(alpha: 0.18)
+                : AppColors.windowCanvas.withValues(alpha: 0.5),
+            borderRadius: BorderRadius.circular(5),
+            border: Border.all(
+              color: active
+                  ? const Color(0xFF38BDF8).withValues(alpha: 0.5)
+                  : AppColors.border,
+            ),
+          ),
+          child: Text(
+            label,
+            style: TextStyle(
+              color: active ? AppColors.textPrimary : AppColors.textMuted,
+              fontSize: 11,
+              fontWeight: active ? FontWeight.w600 : FontWeight.w400,
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
