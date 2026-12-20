@@ -3209,11 +3209,6 @@ class _WorkbenchState extends State<Workbench> implements WindowDelegate {
                       if (linkCtrl != null)
                         LinkConnectionBar(
                           controller: linkCtrl,
-                          onRefreshWorkspace: () => unawaited(
-                            linkCtrl.syncWorkspaceNow(
-                              onWorkspaceRefresh: _workspace.refresh,
-                            ),
-                          ),
                           onOpenSettings: () => unawaited(openSettings()),
                           settingsOpen: _settingsOpen,
                         ),

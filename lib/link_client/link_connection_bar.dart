@@ -11,13 +11,11 @@ class LinkConnectionBar extends StatelessWidget {
   const LinkConnectionBar({
     super.key,
     required this.controller,
-    this.onRefreshWorkspace,
     this.onOpenSettings,
     this.settingsOpen = false,
   });
 
   final LinkClientController controller;
-  final VoidCallback? onRefreshWorkspace;
   final VoidCallback? onOpenSettings;
   final bool settingsOpen;
 
@@ -106,15 +104,6 @@ class LinkConnectionBar extends StatelessWidget {
                   onChanged: controller.setMainMode,
                 ),
                 const SizedBox(width: 8),
-              ],
-              if (controller.isConnected && onRefreshWorkspace != null) ...[
-                _BarChipButton(
-                  icon: Codicons.sync,
-                  label: controller.isSyncingWorkspace ? '同步中' : '同步',
-                  spinning: controller.isSyncingWorkspace,
-                  onTap: onRefreshWorkspace!,
-                ),
-                const SizedBox(width: 6),
               ],
               _BarChipButton(
                 icon: Codicons.remote,
@@ -216,7 +205,7 @@ class _ModeSegmentedSwitch extends StatelessWidget {
           tab(
             BaoLinkMainMode.workbench,
             Codicons.commentDiscussion,
-            'BaoLink',
+            '工作台',
           ),
           const SizedBox(width: 2),
           tab(
@@ -330,14 +319,12 @@ class _BarChipButton extends StatefulWidget {
     required this.label,
     required this.onTap,
     this.accent = false,
-    this.spinning = false,
   });
 
   final IconData icon;
   final String label;
   final VoidCallback onTap;
   final bool accent;
-  final bool spinning;
 
   @override
   State<_BarChipButton> createState() => _BarChipButtonState();
@@ -349,27 +336,23 @@ class _BarChipButtonState extends State<_BarChipButton> {
 
   @override
   Widget build(BuildContext context) {
-    final activeAccent = widget.accent || widget.spinning;
+    final activeAccent = widget.accent;
     final fg = activeAccent
         ? const Color(0xFF38BDF8)
         : (_hovered ? AppColors.textPrimary : AppColors.textMuted);
     final iconWidget = Icon(widget.icon, size: 12.5, color: fg);
     return MouseRegion(
-      cursor: widget.spinning ? MouseCursor.defer : SystemMouseCursors.click,
+      cursor: SystemMouseCursors.click,
       onEnter: (_) => setState(() => _hovered = true),
       onExit: (_) => setState(() {
         _hovered = false;
         _pressed = false;
       }),
       child: GestureDetector(
-        onTapDown: widget.spinning
-            ? null
-            : (_) => setState(() => _pressed = true),
-        onTapUp: widget.spinning
-            ? null
-            : (_) => setState(() => _pressed = false),
+        onTapDown: (_) => setState(() => _pressed = true),
+        onTapUp: (_) => setState(() => _pressed = false),
         onTapCancel: () => setState(() => _pressed = false),
-        onTap: widget.spinning ? null : widget.onTap,
+        onTap: widget.onTap,
         child: AnimatedScale(
           scale: _pressed ? 0.95 : 1.0,
           duration: const Duration(milliseconds: 90),
@@ -396,10 +379,7 @@ class _BarChipButtonState extends State<_BarChipButton> {
             child: Row(
               mainAxisSize: MainAxisSize.min,
               children: [
-                if (widget.spinning)
-                  IdeSpinning(iconWidget)
-                else
-                  iconWidget,
+                iconWidget,
                 const SizedBox(width: 5),
                 Text(
                   widget.label,

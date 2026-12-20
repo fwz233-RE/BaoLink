@@ -715,6 +715,10 @@ void main() {
         findsOneWidget,
       );
 
+      expect(find.text('工作台'), findsOneWidget);
+      expect(find.text('远程屏幕直控'), findsOneWidget);
+      expect(find.text('同步'), findsNothing);
+
       final gearFinder = find.byTooltip('设置');
       expect(gearFinder, findsOneWidget);
       await tester.tap(gearFinder);
