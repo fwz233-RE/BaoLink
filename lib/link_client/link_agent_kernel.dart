@@ -98,6 +98,7 @@ class LinkAgentKernel
         SelectsContextSize,
         SelectsFast,
         StartsPlans,
+        ProvidesCommands,
         SuggestsFiles,
         ReportsContext,
         ReportsUsage,
@@ -155,6 +156,8 @@ class LinkAgentKernel
 
   String? _sessionId;
   LinkPeer? _lastPeer;
+  List<LinkExtension> _lastRemoteExtensions = const [];
+  List<KernelCommand>? _commandsCache;
   StreamSubscription<LinkEvent>? _eventSub;
   final Completer<void> _stopped = Completer<void>();
 
@@ -246,6 +249,41 @@ class LinkAgentKernel
   ModelSetting get contextSize => _contextSetting;
   @override
   ModelSetting get fast => _fastSetting;
+  static const List<KernelCommand> _builtinSlashCommands = [
+    KernelCommand('compact', '压缩并总结当前对话上下文以释放空间', Codicons.fold),
+    KernelCommand('clear', '清空当前对话上下文', Codicons.clearAll),
+    KernelCommand('plan', '制定分步执行计划', Codicons.checklist),
+    KernelCommand('goal', '设定目标并持续执行直到完成', Codicons.target),
+    KernelCommand('schedule', '创建定时任务或一次性提醒', Codicons.clock),
+    KernelCommand('browser', '调用浏览器浏览或操作网页', Codicons.globe),
+    KernelCommand('grill-me', '通过交互问答对齐方案与设计细节', Codicons.commentDiscussion),
+    KernelCommand('teamwork', '多智能体协作处理复杂任务', Codicons.organization),
+    KernelCommand('learn', '总结并持久化本次经验或配置', Codicons.book),
+    KernelCommand('boost', '深度思考、多角度规划与严格验证', Codicons.sparkle),
+  ];
+
+  @override
+  List<KernelCommand> get commands => _commandsCache ??= _buildCommands();
+
+  List<KernelCommand> _buildCommands() {
+    final result = <KernelCommand>[..._builtinSlashCommands];
+    final seen = <String>{for (final c in result) c.name};
+    final cwd = context.cwd;
+    for (final ext in controller.remoteExtensions) {
+      if (ext.kind != 'skill' || ext.enabled == false) continue;
+      if (ext.project != null && cwd != null && ext.project != cwd) continue;
+      if (!seen.add(ext.name)) continue;
+      result.add(
+        KernelCommand(
+          ext.name,
+          ext.description,
+          Codicons.wand,
+        ),
+      );
+    }
+    return List.unmodifiable(result);
+  }
+
   @override
   int get contextWindow => _contextWindow;
   @override
@@ -272,6 +310,12 @@ class LinkAgentKernel
       if (currentPeer != null && (_attached || _openedOnce)) {
         unawaited(_ensureFollowed());
       }
+    }
+    final remoteExts = controller.remoteExtensions;
+    if (!identical(remoteExts, _lastRemoteExtensions)) {
+      _lastRemoteExtensions = remoteExts;
+      _commandsCache = null;
+      emitInfoChanged();
     }
     final ctrlRefreshing = controller.isRefreshingQuota;
     if (ctrlRefreshing != _lastCtrlRefreshingQuota) {
@@ -338,6 +382,7 @@ class LinkAgentKernel
       if (id == null) return;
       _openedOnce = true;
       controller.markSessionFollowed(id);
+      unawaited(controller.ensureRemoteExtensionsLoaded());
       final opened = await peer.call(LinkMethods.open, {
         'session': id,
         'window': 120,

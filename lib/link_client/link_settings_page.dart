@@ -143,7 +143,10 @@ class _LinkRemoteSettingsPageState extends State<LinkRemoteSettingsPage> {
         final pending = ctrl.pendingPairing;
         final remote = ctrl.remoteState;
         final desktops = ctrl.desktops;
-        final nearby = ctrl.nearby;
+        final pairedIds = {for (final d in desktops) d.id};
+        final nearby = ctrl.nearby
+            .where((adv) => !pairedIds.contains(adv.id))
+            .toList();
         final myId = ctrl.identity?.id ?? '';
 
         return SettingsPage(

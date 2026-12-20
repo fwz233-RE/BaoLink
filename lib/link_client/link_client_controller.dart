@@ -42,6 +42,9 @@ class LinkClientController extends ChangeNotifier {
   StreamSubscription<LinkPath>? _pathSub;
   LinkPath _currentPath = LinkPath.none;
   LinkState? _remoteState;
+  List<LinkExtension> _remoteExtensions = const [];
+  LinkPeer? _extensionsPeer;
+  bool _loadingExtensions = false;
   final Map<String, LinkSessionMirror> _mirrors = {};
 
   BonsoirDiscovery? _discovery;
@@ -77,6 +80,7 @@ class LinkClientController extends ChangeNotifier {
   LinkPeer? get peer => _peer;
   LinkPath get currentPath => _currentPath;
   LinkState? get remoteState => _remoteState;
+  List<LinkExtension> get remoteExtensions => _remoteExtensions;
   String? get quotaSummaryText => _geminiQuotaLabel;
   bool get isRefreshingQuota => _refreshingQuota;
   bool get isSyncingWorkspace => _syncingWorkspace;
@@ -145,6 +149,38 @@ class LinkClientController extends ChangeNotifier {
       if (!_disposed) {
         notifyListeners();
       }
+    }
+  }
+
+  /// Loads remote host skills/extensions once per connected peer so the
+  /// chat composer's `/` slash menu can offer remote skills alongside
+  /// built-in slash commands.
+  Future<void> ensureRemoteExtensionsLoaded() async {
+    final p = _peer;
+    if (p == null || p.isClosed || _disposed) return;
+    if (identical(_extensionsPeer, p) || _loadingExtensions) return;
+    _loadingExtensions = true;
+    try {
+      final raw = await p.call(LinkMethods.extensions, const {}).timeout(
+        const Duration(seconds: 8),
+      );
+      if (_disposed || !identical(_peer, p)) return;
+      final list = <LinkExtension>[];
+      if (raw case {'items': final List<Object?> items}) {
+        for (final entry in items) {
+          if (entry is Map<String, Object?>) {
+            final ext = LinkExtension.fromJson(entry);
+            if (ext.name.isNotEmpty) list.add(ext);
+          }
+        }
+      }
+      _extensionsPeer = p;
+      _remoteExtensions = List.unmodifiable(list);
+      notifyListeners();
+    } on Object {
+      // Optional on older hosts; built-in slash commands remain available.
+    } finally {
+      _loadingExtensions = false;
     }
   }
 
@@ -893,6 +929,8 @@ class LinkClientController extends ChangeNotifier {
     _activeDesktopId = id;
     _pairingModalOpen = false;
     _remoteState = null;
+    _remoteExtensions = const [];
+    _extensionsPeer = null;
     _geminiQuotaLabel = null;
     _lastGeminiSessionId = null;
     _followedSessionIds.clear();

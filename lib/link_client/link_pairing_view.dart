@@ -183,8 +183,11 @@ class _LinkPairingViewState extends State<LinkPairingView> {
   }
 
   Widget _buildMainDiscoveryAndInput() {
-    final nearby = _ctrl.nearby;
     final paired = _ctrl.desktops;
+    final pairedIds = {for (final host in paired) host.id};
+    final nearby = _ctrl.nearby
+        .where((adv) => !pairedIds.contains(adv.id))
+        .toList();
 
     return Column(
       mainAxisSize: MainAxisSize.min,
@@ -363,7 +366,9 @@ class _LinkPairingViewState extends State<LinkPairingView> {
               border: Border.all(color: AppColors.border),
             ),
             child: Text(
-              '正在扫描同一局域网下的 BaoCode 电脑…\n提示：请在被控电脑打开 BaoCode →「设置 → 手机连接」并开启连接开关；也可直接在下方粘贴配对链接。',
+              paired.isNotEmpty
+                  ? '局域网内暂无未配对的新电脑（已配对的电脑请直接从上方列表连接；离开同 Wi-Fi 后也会自动通过 P2P / 跨网中继直连）。'
+                  : '正在扫描同一局域网下的 BaoCode 电脑…\n提示：请在被控电脑打开 BaoCode →「设置 → 手机连接」并开启连接开关；也可直接在下方粘贴配对链接。',
               style: TextStyle(
                 color: AppColors.textMuted,
                 fontSize: 12,
