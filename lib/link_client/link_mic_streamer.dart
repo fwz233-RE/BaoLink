@@ -162,8 +162,50 @@ class SystemMicPcmCapturer extends MicPcmCapturer {
     }
   }
 
+  Future<String?> _pickLinuxMicSource() async {
+    try {
+      final defRes = await Process.run('pactl', ['get-default-source']);
+      if (defRes.exitCode == 0) {
+        final defName = (defRes.stdout as String).trim();
+        if (defName.isNotEmpty &&
+            !defName.endsWith('.monitor') &&
+            !defName.contains('auto_null')) {
+          return defName;
+        }
+      }
+      final listRes = await Process.run('pactl', ['list', 'short', 'sources']);
+      if (listRes.exitCode == 0) {
+        for (final line in (listRes.stdout as String).split('\n')) {
+          final cols = line.trim().split(RegExp(r'\s+'));
+          if (cols.length >= 2) {
+            final name = cols[1];
+            if (!name.endsWith('.monitor') && !name.contains('auto_null')) {
+              return name;
+            }
+          }
+        }
+      }
+    } on Object {
+      // Fall back to default parec source.
+    }
+    return null;
+  }
+
   Future<void> _startLinux() async {
+    final preferredSource = await _pickLinuxMicSource();
     final candidates = <(String, List<String>)>[
+      if (preferredSource != null)
+        (
+          'parec',
+          [
+            '--device=$preferredSource',
+            '--raw',
+            '--format=s16le',
+            '--rate=$sampleRate',
+            '--channels=$channels',
+            '--latency-msec=20',
+          ],
+        ),
       (
         'parec',
         [

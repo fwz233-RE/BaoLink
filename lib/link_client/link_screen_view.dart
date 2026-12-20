@@ -46,11 +46,15 @@ class WeChatGuardSnapshot {
     required this.foregroundWeChat,
     required this.monitors,
     required this.receivedAt,
+    this.remoteMicActive = false,
+    this.remoteMicSwitched = false,
   });
 
   final bool foregroundWeChat;
   final List<WeChatMonitorSnapshot> monitors;
   final DateTime receivedAt;
+  final bool remoteMicActive;
+  final bool remoteMicSwitched;
 
   bool isFresh(DateTime now) =>
       now.difference(receivedAt) <= const Duration(seconds: 6);
@@ -102,10 +106,15 @@ class WeChatGuardSnapshot {
           );
         }
       }
+      final micMap = raw['mic'];
+      final remoteMicActive = micMap is Map && micMap['active'] == true;
+      final remoteMicSwitched = micMap is Map && micMap['switched'] == true;
       return WeChatGuardSnapshot(
         foregroundWeChat: fg,
         monitors: monitors,
         receivedAt: receivedAt ?? DateTime.now(),
+        remoteMicActive: remoteMicActive,
+        remoteMicSwitched: remoteMicSwitched,
       );
     } on Object {
       return null;
@@ -230,6 +239,7 @@ class _LinkScreenViewState extends State<LinkScreenView>
 
   bool _micEnabled = false;
   bool _micStarting = false;
+  bool _notifiedRemoteMicSwitched = false;
   double _micLevel = 0.0;
   DateTime _lastMicUiTick = DateTime.fromMillisecondsSinceEpoch(0);
   MicPcmCapturer? _micCapturer;
@@ -318,6 +328,12 @@ class _LinkScreenViewState extends State<LinkScreenView>
                   final snap = WeChatGuardSnapshot.tryParseJsonLine(line);
                   if (snap != null) {
                     _wechatSnapshot = snap;
+                    if (_micEnabled &&
+                        snap.remoteMicSwitched &&
+                        !_notifiedRemoteMicSwitched) {
+                      _notifiedRemoteMicSwitched = true;
+                      _showNotice('远端已自动切换至 BaoLink Microphone');
+                    }
                   }
                 },
                 onError: (Object _) {},
@@ -376,6 +392,13 @@ class _LinkScreenViewState extends State<LinkScreenView>
       }
 
       if (openedChannel == null && _wechatClients.isEmpty) {
+        _showNotice('正在连接被控端虚拟麦克风桥…');
+        for (var i = 0; i < 25 && _wechatClients.isEmpty && mounted; i++) {
+          await Future<void>.delayed(const Duration(milliseconds: 100));
+        }
+      }
+
+      if (openedChannel == null && _wechatClients.isEmpty) {
         _showNotice('被控端未连接麦克风接收服务');
         return;
       }
@@ -389,6 +412,7 @@ class _LinkScreenViewState extends State<LinkScreenView>
 
       _micCapturer = capturer;
       _micChannel = openedChannel;
+      _notifiedRemoteMicSwitched = false;
       if (openedChannel == null) {
         _broadcastCompanionMicPacket(
           CompanionMicProtocol.encodeStart(
@@ -422,7 +446,11 @@ class _LinkScreenViewState extends State<LinkScreenView>
         _micEnabled = true;
         _micLevel = 0.0;
       });
-      _showNotice('麦克风已接入远端电脑');
+      _showNotice(
+        openedChannel == null
+            ? '正在自动切换远端默认麦克风…'
+            : '麦克风已接入远端电脑',
+      );
     } on Object catch (error) {
       await capturer.stop();
       await openedChannel?.close();
@@ -440,6 +468,7 @@ class _LinkScreenViewState extends State<LinkScreenView>
   Future<void> _stopMicStream({required bool notifyUi}) async {
     final hadMic = _micEnabled || _micCapturer != null || _micChannel != null;
     _micEnabled = false;
+    _notifiedRemoteMicSwitched = false;
     _micLevel = 0.0;
     if (notifyUi && mounted) {
       setState(() {});
@@ -1571,16 +1600,6 @@ class _LinkScreenViewState extends State<LinkScreenView>
                   label: '刷新画面',
                   onTap: _reconnectChannel,
                 ),
-                if (_clipboardNotice != null) ...[
-                  const SizedBox(width: 8),
-                  Text(
-                    _clipboardNotice!,
-                    style: const TextStyle(
-                      color: Color(0xFF38BDF8),
-                      fontSize: 11,
-                    ),
-                  ),
-                ],
               ],
             ),
           ),
@@ -1588,10 +1607,46 @@ class _LinkScreenViewState extends State<LinkScreenView>
 
         // Main H.264 GPU Video Stage
         Expanded(
-          child: Container(
-            color: const Color(0xFF05080F),
-            alignment: Alignment.center,
-            child: _buildStageBody(activeDisplayId),
+          child: Stack(
+            fit: StackFit.expand,
+            children: [
+              Container(
+                color: const Color(0xFF05080F),
+                alignment: Alignment.center,
+                child: _buildStageBody(activeDisplayId),
+              ),
+              if (_clipboardNotice != null)
+                Positioned(
+                  top: 10,
+                  left: 0,
+                  right: 0,
+                  child: IgnorePointer(
+                    child: Center(
+                      child: Container(
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 12,
+                          vertical: 5,
+                        ),
+                        decoration: BoxDecoration(
+                          color: const Color(0xE8111827),
+                          borderRadius: BorderRadius.circular(16),
+                          border: Border.all(
+                            color: const Color(0xFF38BDF8).withValues(alpha: 0.65),
+                          ),
+                        ),
+                        child: Text(
+                          _clipboardNotice!,
+                          style: const TextStyle(
+                            color: Color(0xFFE0F2FE),
+                            fontSize: 11.5,
+                            fontWeight: FontWeight.w500,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+            ],
           ),
         ),
       ],
