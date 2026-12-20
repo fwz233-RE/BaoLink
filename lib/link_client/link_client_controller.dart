@@ -54,7 +54,6 @@ class LinkClientController extends ChangeNotifier {
   bool _disposed = false;
 
   String? _geminiQuotaLabel;
-  String? _otherQuotaLabel;
   String? _lastGeminiSessionId;
   final Set<String> _followedSessionIds = {};
   final Map<String, String> _sessionModelHints = {};
@@ -78,7 +77,7 @@ class LinkClientController extends ChangeNotifier {
   LinkPeer? get peer => _peer;
   LinkPath get currentPath => _currentPath;
   LinkState? get remoteState => _remoteState;
-  String? get quotaSummaryText => _geminiQuotaLabel ?? _otherQuotaLabel;
+  String? get quotaSummaryText => _geminiQuotaLabel;
   bool get isRefreshingQuota => _refreshingQuota;
   bool get isSyncingWorkspace => _syncingWorkspace;
 
@@ -106,19 +105,14 @@ class LinkClientController extends ChangeNotifier {
     if (map['quota'] case final Map<String, Object?> q) {
       final modelHint = sessionId == null ? null : _sessionModelHints[sessionId];
       final parsed = formatRemoteQuotaSummary(q, modelHint: modelHint);
-      if (parsed != null) {
+      if (parsed != null && parsed.isGemini) {
         var changed = false;
-        if (parsed.isGemini) {
-          if (_geminiQuotaLabel != parsed.text) {
-            _geminiQuotaLabel = parsed.text;
-            changed = true;
-          }
-          if (sessionId != null && sessionId.isNotEmpty) {
-            _lastGeminiSessionId = sessionId;
-          }
-        } else if (_otherQuotaLabel != parsed.text) {
-          _otherQuotaLabel = parsed.text;
+        if (_geminiQuotaLabel != parsed.text) {
+          _geminiQuotaLabel = parsed.text;
           changed = true;
+        }
+        if (sessionId != null && sessionId.isNotEmpty) {
+          _lastGeminiSessionId = sessionId;
         }
         if (changed && !_disposed) {
           notifyListeners();
@@ -236,12 +230,21 @@ class LinkClientController extends ChangeNotifier {
     String? modelHint,
   }) {
     final rawProvider = (q['provider'] as String? ?? '').trim();
-    final combined = '$rawProvider ${modelHint ?? ''}'.toLowerCase();
+    final providerLower = rawProvider.toLowerCase();
+    final hintLower = (modelHint ?? '').toLowerCase();
+    final isClaudeOrOtherProvider =
+        providerLower.contains('claude') ||
+        providerLower.contains('anthropic') ||
+        providerLower.contains('codex') ||
+        providerLower.contains('openai');
+    final combined = '$providerLower $hintLower';
     final isGemini =
-        combined.contains('gemini') ||
-        combined.contains('antigravity') ||
-        combined.contains('google') ||
-        combined.contains('cloud code');
+        !isClaudeOrOtherProvider &&
+        (combined.contains('gemini') ||
+            combined.contains('antigravity') ||
+            combined.contains('google') ||
+            combined.contains('cloud code'));
+    if (!isGemini) return null;
 
     final rawAccounts = q['accounts'];
     Map<Object?, Object?>? activeAcc;
@@ -286,14 +289,21 @@ class LinkClientController extends ChangeNotifier {
         if (leftNum == null) continue;
         final left = leftNum.round().clamp(0, 100);
         var wName = (w['name'] as String? ?? '').trim();
-        if (isGemini) {
-          if (wName.toLowerCase() == 'gemini') {
-            wName = '';
-          } else if (wName.toLowerCase().startsWith('gemini ')) {
-            wName = wName.substring(7).trim();
-          }
-        } else if (wName.toLowerCase() == prefix.toLowerCase()) {
+        final lowerW = wName.toLowerCase();
+        if (lowerW.contains('claude') ||
+            lowerW.contains('anthropic') ||
+            lowerW.contains('opus') ||
+            lowerW.contains('sonnet') ||
+            lowerW.contains('haiku') ||
+            lowerW.contains('codex') ||
+            lowerW.contains('openai') ||
+            lowerW.contains('gpt')) {
+          continue;
+        }
+        if (lowerW == 'gemini') {
           wName = '';
+        } else if (lowerW.startsWith('gemini ')) {
+          wName = wName.substring(7).trim();
         }
         final mins = (w['minutes'] as num?)?.toInt();
         final span = switch (mins) {
@@ -884,7 +894,6 @@ class LinkClientController extends ChangeNotifier {
     _pairingModalOpen = false;
     _remoteState = null;
     _geminiQuotaLabel = null;
-    _otherQuotaLabel = null;
     _lastGeminiSessionId = null;
     _followedSessionIds.clear();
     await _saveStore();

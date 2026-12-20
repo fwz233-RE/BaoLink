@@ -663,6 +663,37 @@ void main() {
       expect(parsed?.isGemini, isTrue);
       expect(parsed?.text, 'Gemini 5h 87%');
 
+      // Claude / non-Gemini provider quotas must never show in the header bar.
+      final claudeParsed = LinkClientController.formatRemoteQuotaSummary({
+        'provider': 'Claude',
+        'accounts': [
+          {
+            'current': true,
+            'windows': [
+              {'name': 'Claude', 'minutes': 300, 'left': 62},
+            ],
+          },
+        ],
+      });
+      expect(claudeParsed, isNull);
+
+      // Antigravity payloads containing both Gemini and Claude windows only keep Gemini.
+      final mixedParsed = LinkClientController.formatRemoteQuotaSummary({
+        'provider': 'Antigravity',
+        'accounts': [
+          {
+            'current': true,
+            'windows': [
+              {'name': 'Gemini', 'minutes': 300, 'left': 80},
+              {'name': 'Claude', 'minutes': 300, 'left': 40},
+              {'name': 'Gemini', 'minutes': 10080, 'left': 25},
+            ],
+          },
+        ],
+      });
+      expect(mixedParsed?.isGemini, isTrue);
+      expect(mixedParsed?.text, 'Gemini 5h 80% / 7d 25%');
+
       final net = MemoryLinkNetwork();
       final clientNode = net.node('bar-client');
       final hostNode = net.node('bar-host');
