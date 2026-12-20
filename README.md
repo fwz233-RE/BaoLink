@@ -86,15 +86,15 @@ flowchart LR
 
 ```bash
 # x86_64 (amd64)
-sudo apt install ./BaoLink-1.0.1-linux-amd64.deb
+sudo apt install ./BaoLink-1.0.2-linux-amd64.deb
 
 # ARM64 (aarch64)
-sudo apt install ./BaoLink-1.0.1-linux-arm64.deb
+sudo apt install ./BaoLink-1.0.2-linux-arm64.deb
 ```
 
 ### Windows 安装
 
-直接运行 `BaoLink-1.0.1-windows-x64-setup.exe`（默认按当前用户安装至 `%LOCALAPPDATA%\Programs\BaoLink`，无需管理员权限，不会覆盖本机已安装的 `BaoCode`），或解压 `BaoLink-1.0.1-windows-x64.zip` 后直接运行 `baolink.exe`。
+直接运行 `BaoLink-1.0.2-windows-x64-setup.exe`（默认按当前用户安装至 `%LOCALAPPDATA%\Programs\BaoLink`，无需管理员权限，不会覆盖本机已安装的 `BaoCode`），或解压 `BaoLink-1.0.2-windows-x64.zip` 后直接运行 `baolink.exe`。
 
 ## 快速配对指南
 

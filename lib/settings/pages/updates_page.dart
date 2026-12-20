@@ -1,12 +1,16 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
+import 'package:markdown/markdown.dart' as md;
 
+import '../../chat/widgets/markdown_view.dart';
 import '../../diagnostics/diagnostics_upload.dart';
 import '../../ide/ide_button.dart';
 import '../../ide/ide_menu.dart';
 import '../../l10n/l10n.dart';
+import '../../theme/app_theme.dart';
 import '../../theme/codicons.dart';
+import '../../workspace/editor_launcher.dart';
 import '../../update/update_controller.dart';
 import '../../update/update_service.dart';
 import '../../update/update_settings.dart';
@@ -193,10 +197,10 @@ class _UpdatesSettingsPageState extends State<UpdatesSettingsPage> {
             children: [
               Padding(
                 padding: const EdgeInsets.symmetric(
-                  horizontal: 12,
-                  vertical: 11,
+                  horizontal: 14,
+                  vertical: 12,
                 ),
-                child: SelectableText(notes, style: SettingsText.description),
+                child: _ReleaseNotesMarkdown(notes),
               ),
             ],
           ),
@@ -275,4 +279,103 @@ class _UpdatesSettingsPageState extends State<UpdatesSettingsPage> {
             ),
     );
   }
+}
+
+/// Renders GitHub Release markdown notes (headings, links, lists, tables,
+/// quotes, code, horizontal rules, and remote preview images) with text
+/// selection enabled.
+class _ReleaseNotesMarkdown extends StatefulWidget {
+  const _ReleaseNotesMarkdown(this.notes);
+
+  final String notes;
+
+  @override
+  State<_ReleaseNotesMarkdown> createState() => _ReleaseNotesMarkdownState();
+}
+
+class _ReleaseNotesMarkdownState extends State<_ReleaseNotesMarkdown> {
+  late List<md.Node> _nodes;
+
+  @override
+  void initState() {
+    super.initState();
+    _nodes = _parse(widget.notes);
+  }
+
+  @override
+  void didUpdateWidget(covariant _ReleaseNotesMarkdown oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.notes != widget.notes) {
+      _nodes = _parse(widget.notes);
+    }
+  }
+
+  static List<md.Node> _parse(String notes) =>
+      MarkdownView.document().parse(notes.replaceAll('\r\n', '\n'));
+
+  static Widget _releaseImage(
+    String src,
+    String alt,
+    String? title, {
+    double? width,
+    double? height,
+  }) {
+    final uri = Uri.tryParse(src.trim());
+    final label = '[${alt.isEmpty ? 'image' : alt}]';
+    if (uri == null || (uri.scheme != 'https' && uri.scheme != 'http')) {
+      return Text(label, style: TextStyle(color: AppColors.textMuted));
+    }
+    Widget fallback() => MouseRegion(
+      cursor: SystemMouseCursors.click,
+      child: GestureDetector(
+        onTap: () => unawaited(openExternal(uri.toString())),
+        child: Text(
+          label,
+          style: TextStyle(color: AppColors.accent, fontSize: 12.5),
+        ),
+      ),
+    );
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 4),
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(8),
+        child: Container(
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(8),
+            border: Border.all(color: AppColors.border),
+          ),
+          child: ConstrainedBox(
+            constraints: BoxConstraints(
+              maxHeight: height ?? 360,
+              maxWidth: width ?? double.infinity,
+            ),
+            child: Image.network(
+              uri.toString(),
+              fit: BoxFit.contain,
+              semanticLabel: alt.isEmpty ? null : alt,
+              errorBuilder: (_, _, _) => Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+                child: fallback(),
+              ),
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) => SelectionArea(
+    child: MarkdownBlocks(
+      nodes: _nodes,
+      style: MarkdownView.baseStyle.copyWith(fontSize: 13),
+      options: const MarkdownOptions(
+        headingSizes: [17, 15.5, 14, 13, 13, 13],
+        headingRules: true,
+        gap: 8,
+        headingGap: 14,
+        image: _releaseImage,
+      ),
+    ),
+  );
 }

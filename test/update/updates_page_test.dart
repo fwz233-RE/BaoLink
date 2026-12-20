@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:path/path.dart' as p;
+import 'package:baocode/chat/widgets/markdown_view.dart';
 import 'package:baocode/diagnostics/diagnostics_bundle.dart';
 import 'package:baocode/diagnostics/diagnostics_upload.dart';
 import 'package:baocode/ide/ide_button.dart';
@@ -262,5 +263,40 @@ void main() {
   testWidgets('no diagnostics card without an uploader', (tester) async {
     await show(tester, UpdatesSettingsPage(settings: settings));
     expect(find.text(l10n.diagnosticsTitle), findsNothing);
+  });
+
+  testWidgets('renders release notes as markdown, not raw syntax', (
+    tester,
+  ) async {
+    const markdownNotes = '## BaoLink v1.0.2\r\n\r\n'
+        '**BaoLink** for [BaoCode](https://github.com/baocode-dev/baocode).\r\n\r\n'
+        '- Item with `inline_code`\r\n\r\n'
+        '| Platform | Arch |\r\n'
+        '| --- | --- |\r\n'
+        '| **Linux** | `amd64` |\r\n\r\n'
+        '> Check `SHA256SUMS.txt`.';
+    final backend = FakeBackend(
+      manifestOf('1.2.0+12', notes: {'en': markdownNotes}),
+    );
+    final service = serviceOf(backend);
+    final controller = UpdateController(
+      service: service,
+      quit: () async {},
+      openUrl: (_) async {},
+    );
+    await service.check(manual: true);
+    await show(
+      tester,
+      UpdatesSettingsPage(updates: controller, settings: settings),
+    );
+    expect(find.byType(MarkdownBlocks), findsAtLeastNWidgets(1));
+    expect(find.byType(Table), findsOneWidget);
+    expect(find.text('BaoLink v1.0.2'), findsOneWidget);
+    expect(find.textContaining('## BaoLink'), findsNothing);
+    expect(find.textContaining('**BaoLink**'), findsNothing);
+    expect(find.textContaining('| --- |'), findsNothing);
+    expect(find.text('Platform'), findsOneWidget);
+    expect(find.text('Linux'), findsOneWidget);
+    service.dispose();
   });
 }
