@@ -168,24 +168,28 @@ class _IdeImagePreviewState extends State<IdeImagePreview> {
             image = RepaintBoundary(
               child: SizedBox.fromSize(
                 size: fitted,
-                child: CustomPaint(
-                  painter: _CheckerboardPainter(dark: dark),
-                  child: Image.memory(
-                    loaded.bytes,
-                    width: fitted.width,
-                    height: fitted.height,
-                    fit: BoxFit.fill,
-                    gaplessPlayback: true,
-                    // Pixels stay sharp when zoomed in on a small image.
-                    filterQuality: fitted.width < size.width
-                        ? FilterQuality.medium
-                        : FilterQuality.none,
-                    errorBuilder: (context, error, _) => IdeEditorPlaceholder(
-                      error: error,
-                      onOpenAnyway: () => unawaited(_read()),
-                      onRetry: () => unawaited(_read()),
-                      onOpenInDefaultApp: widget.onOpenInDefaultApp,
-                    ),
+                child: Image.memory(
+                  loaded.bytes,
+                  width: fitted.width,
+                  height: fitted.height,
+                  fit: BoxFit.fill,
+                  gaplessPlayback: true,
+                  // Pixels stay sharp when zoomed in on a small image.
+                  filterQuality: fitted.width < size.width
+                      ? FilterQuality.medium
+                      : FilterQuality.none,
+                  frameBuilder: (context, child, frame, wasSync) {
+                    if (!wasSync && frame == null) return const SizedBox.expand();
+                    return CustomPaint(
+                      painter: _CheckerboardPainter(dark: dark),
+                      child: child,
+                    );
+                  },
+                  errorBuilder: (context, error, _) => IdeEditorPlaceholder(
+                    error: error,
+                    onOpenAnyway: () => unawaited(_read()),
+                    onRetry: () => unawaited(_read()),
+                    onOpenInDefaultApp: widget.onOpenInDefaultApp,
                   ),
                 ),
               ),
@@ -299,14 +303,13 @@ class _CheckerboardPainter extends CustomPainter {
     );
     final paint = Paint()
       ..color = dark ? const Color(0xff1e1e1e) : const Color(0xffe6e6e6);
+    final path = Path();
     for (var y = 0; y * square < size.height; y++) {
       for (var x = y.isEven ? 0 : 1; x * square < size.width; x += 2) {
-        canvas.drawRect(
-          Rect.fromLTWH(x * square, y * square, square, square),
-          paint,
-        );
+        path.addRect(Rect.fromLTWH(x * square, y * square, square, square));
       }
     }
+    canvas.drawPath(path, paint);
   }
 
   @override

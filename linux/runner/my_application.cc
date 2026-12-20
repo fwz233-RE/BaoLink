@@ -671,6 +671,20 @@ static void my_application_activate(GApplication* application) {
   gtk_window_set_geometry_hints(window, nullptr, &geometry, GDK_HINT_MIN_SIZE);
 
   g_autoptr(FlDartProject) project = fl_dart_project_new();
+  // Drawn by Skia, as on Windows and macOS, not Impeller (Flutter's default
+  // since 3.47): Impeller's OpenGL ES backend causes texture/image corruption
+  // (red/black checkerboard artifacts) on Mesa/Intel GPUs and uses more RAM.
+  // BAOLINK_IMPELLER=1 (or BAOCODE_IMPELLER=1) brings Impeller back to compare.
+  const char* impeller_env = g_getenv("BAOLINK_IMPELLER");
+  if (impeller_env == nullptr || impeller_env[0] == '\0') {
+    impeller_env = g_getenv("BAOCODE_IMPELLER");
+  }
+  fl_dart_project_set_enable_impeller(
+      project,
+      (impeller_env != nullptr && impeller_env[0] != '\0' &&
+       g_strcmp0(impeller_env, "0") != 0)
+          ? TRUE
+          : FALSE);
   fl_dart_project_set_dart_entrypoint_arguments(
       project, self->dart_entrypoint_arguments);
 
