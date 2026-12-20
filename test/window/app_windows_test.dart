@@ -6,6 +6,7 @@ import 'package:baocode/chat/composer/composer_files.dart';
 import 'package:baocode/ide/ide_quick_input.dart';
 import 'package:baocode/ide/ide_workspace.dart';
 import 'package:baocode/l10n/l10n.dart';
+import 'package:baocode/link_client/link_client_controller.dart';
 import 'package:baocode/window/app_windows.dart';
 import 'package:baocode/window/code_args.dart';
 import 'package:baocode/window/window_frame.dart';
@@ -1024,7 +1025,7 @@ void main() {
     // Asked in the window in front: b's.
     expect(harness.host.focused, harness.window('/w/b').viewId);
 
-    expect(find.text('Quit BaoCode?'), findsOneWidget);
+    expect(find.text('Quit BaoLink?'), findsOneWidget);
     await tester.tap(find.text('Quit'));
     await tester.pump();
     expect(await quitting, isTrue);
@@ -1036,7 +1037,24 @@ void main() {
     await harness.windows.showFolder('/w/a');
     await harness.showDialogs(tester);
     expect(await harness.windows.confirmQuit(), isTrue);
-    expect(find.text('Quit BaoCode?'), findsNothing);
+    expect(find.text('Quit BaoLink?'), findsNothing);
+  });
+
+  testWidgets('BaoLink remote client quits directly without asking even '
+      'while host agents/terminals are active', (tester) async {
+    final controller = LinkClientController();
+    LinkClientController.current = controller;
+    addTearDown(() {
+      LinkClientController.current = null;
+      controller.dispose();
+    });
+    final harness = _Harness(tester);
+    await harness.start();
+    await harness.windows.showFolder('/w/a');
+    await harness.showDialogs(tester);
+    harness.delegateOf('/w/a').terminals = true;
+    expect(await harness.windows.confirmQuit(), isTrue);
+    expect(find.text('Quit BaoLink?'), findsNothing);
   });
 
   testWidgets('quitting from the tray, everything hidden, shows the window '
@@ -1050,7 +1068,7 @@ void main() {
 
     final quitting = harness.windows.confirmQuit();
     await tester.pump();
-    expect(find.text('Quit BaoCode?'), findsOneWidget);
+    expect(find.text('Quit BaoLink?'), findsOneWidget);
     expect(harness.windows.chat.shown, isTrue);
     expect(harness.host.focused, 0);
     await tester.tap(find.text('Quit'));
@@ -1147,7 +1165,7 @@ void main() {
     await tester.tap(find.text('Cancel'));
     await tester.pump();
     expect(await quitting, isFalse);
-    expect(find.text('Quit BaoCode?'), findsNothing);
+    expect(find.text('Quit BaoLink?'), findsNothing);
   });
 
   group('restoring', () {

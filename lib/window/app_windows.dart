@@ -15,6 +15,7 @@ import '../ide/ide_dialog.dart';
 import '../ide/ide_quick_input.dart';
 import '../ide/ide_workspace.dart';
 import '../l10n/l10n.dart';
+import '../link_client/link_client_controller.dart';
 import '../platform/event_log.dart';
 import '../platform/local_paths.dart'
     if (dart.library.io) '../platform/local_paths_io.dart'
@@ -1149,7 +1150,8 @@ class AppWindows extends ChangeNotifier implements WindowHostEvents {
         }
         if (!await _confirmUnsaved([window])) return false;
         final confirm = settings.terminalConfirmOnExit;
-        if (confirm != TerminalConfirmOnExit.never &&
+        if (LinkClientController.current == null &&
+            confirm != TerminalConfirmOnExit.never &&
             delegate!.terminalsRunning(
               childProcesses:
                   confirm == TerminalConfirmOnExit.hasChildProcesses,
@@ -1298,6 +1300,9 @@ class AppWindows extends ChangeNotifier implements WindowHostEvents {
   Future<bool> confirmQuit() async {
     final windows = [..._ide, chat];
     if (!await _confirmUnsaved(windows)) return false;
+    // BaoLink is a remote client: quitting only disconnects from the host
+    // and never stops agents or terminals running on the controlled machine.
+    if (LinkClientController.current != null) return true;
     final working =
         workspace.threads.any(
           (thread) =>
