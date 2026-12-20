@@ -5,6 +5,9 @@ import 'package:bao_link/bao_link.dart';
 import 'package:bao_screen/bao_screen.dart';
 import 'package:baocode/link/mic_host_service.dart';
 import 'package:baocode/link/screen_host_service.dart';
+import 'package:baocode/chat/chat_models.dart';
+import 'package:baocode/kernel/kernel_types.dart';
+import 'package:baocode/link_client/link_agent_kernel.dart';
 import 'package:baocode/link_client/link_client_controller.dart';
 import 'package:baocode/link_client/link_connection_bar.dart';
 import 'package:baocode/link_client/link_mic_streamer.dart';
@@ -880,6 +883,74 @@ void main() {
       await tester.pump(const Duration(seconds: 2));
     },
   );
+
+  test('reconcileRemoteGoal clears stale host goal and tracks newer /goal after model switch', () {
+    final t0 = DateTime(2026, 12, 20, 19, 20, 13);
+    final t1 = DateTime(2026, 12, 20, 19, 57, 10);
+    final t2 = DateTime(2026, 12, 20, 19, 57, 57);
+    final staleHostGoal = KernelGoal(
+      '@"要塞围城_unpacked/" old goal',
+      state: GoalState.active,
+      setAt: t0,
+    );
+
+    final cleared = reconcileRemoteGoal(
+      hostGoal: staleHostGoal,
+      items: [
+        UserMessageItem(text: '/goal clear', sentAt: t1),
+        AssistantTextItem(
+          '已清除长任务模式。\n<!-- GOAL_CANCELLED -->',
+          at: t1,
+        ),
+      ],
+    );
+    expect(cleared, isNull);
+
+    final replaced = reconcileRemoteGoal(
+      hostGoal: staleHostGoal,
+      items: [
+        UserMessageItem(text: '/goal clear', sentAt: t1),
+        AssistantTextItem(
+          '已清除长任务模式。\n<!-- GOAL_CANCELLED -->',
+          at: t1,
+        ),
+        UserMessageItem(
+          text: '/goal 优化地图场景，火还有各种干员的攻击动作。',
+          sentAt: t2,
+        ),
+      ],
+    );
+    expect(replaced, isNotNull);
+    expect(replaced!.condition, '优化地图场景，火还有各种干员的攻击动作。');
+    expect(replaced.state, GoalState.active);
+    expect(replaced.setAt, t2);
+
+    final freshHost = KernelGoal(
+      '优化地图场景，火还有各种干员的攻击动作。',
+      state: GoalState.active,
+      checks: 3,
+      lastReason: 'Still polishing fire effects',
+      setAt: t2,
+    );
+    final kept = reconcileRemoteGoal(
+      hostGoal: freshHost,
+      items: [
+        UserMessageItem(
+          text: '/goal 优化地图场景，火还有各种干员的攻击动作。',
+          sentAt: t2,
+        ),
+      ],
+    );
+    expect(kept, same(freshHost));
+    expect(kept!.checks, 3);
+
+    final optimisticClear = reconcileRemoteGoal(
+      hostGoal: staleHostGoal,
+      items: const [],
+      localOverride: (cleared: true, condition: null, at: t1),
+    );
+    expect(optimisticClear, isNull);
+  });
 }
 
 class _FakeMicCapturer extends MicPcmCapturer {

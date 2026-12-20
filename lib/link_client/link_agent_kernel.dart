@@ -173,6 +173,8 @@ class LinkAgentKernel
   int _turnCounter = 0;
   int _earlierCounter = 0;
   final List<String> _itemIds = [];
+  final List<ChatItem?> _syncedItems = [];
+  ({bool cleared, String? condition, DateTime at})? _localGoalOverride;
   final Set<String> _queuedIds = {};
   String? _lastQueuedSig;
   String? _activeInteractionId;
@@ -431,15 +433,21 @@ class LinkAgentKernel
     _hasEarlier = map['earlier'] == true;
     final prepended = <(String, ChatItem)>[];
     final newIds = <String>[];
+    final newItems = <ChatItem?>[];
     for (final raw in rawItems) {
       final itemId = 'earlier-${++_earlierCounter}';
       newIds.add(itemId);
       final decoded = ChatCodec.decode(raw);
-      if (decoded == null || decoded is LiveStatusItem) continue;
+      if (decoded == null || decoded is LiveStatusItem) {
+        newItems.add(null);
+        continue;
+      }
+      newItems.add(decoded);
       prepended.add((itemId, decoded));
     }
     if (newIds.isNotEmpty) {
       _itemIds.insertAll(0, newIds);
+      _syncedItems.insertAll(0, newItems);
     }
     if (prepended.isNotEmpty) {
       emit(HistoryPrepended(nextSeq, prepended));
@@ -482,6 +490,7 @@ class LinkAgentKernel
     final start = update.start.clamp(0, _itemIds.length);
     while (_itemIds.length < update.count) {
       _itemIds.add('remote-item-${_itemIds.length}');
+      _syncedItems.add(null);
     }
 
     TurnOutput? trailingLiveOutput;
@@ -497,6 +506,7 @@ class LinkAgentKernel
         break;
       }
       if (decoded == null) continue;
+      if (idx < _syncedItems.length) _syncedItems[idx] = decoded;
       final isLast = update.live && idx == update.count - 1;
       emit(ItemUpserted(nextSeq, _itemIds[idx], decoded, streaming: isLast));
     }
@@ -504,6 +514,7 @@ class LinkAgentKernel
     // Remove surplus items (e.g. after a rewind/edit or stripped LiveStatusItem)
     while (_itemIds.length > effectiveCount) {
       final removedId = _itemIds.removeLast();
+      if (_syncedItems.isNotEmpty) _syncedItems.removeLast();
       emit(ItemRemoved(nextSeq, removedId));
     }
 
@@ -576,32 +587,45 @@ class LinkAgentKernel
     ];
     emit(TasksReported(nextSeq, mappedTasks));
 
-    // 7. Goal (`/goal`)
-    if (update.goal case final Map<String, Object?> g) {
-      emit(
-        GoalReported(
-          nextSeq,
-          KernelGoal(
-            g['condition'] as String? ?? '',
-            state:
-                GoalState.values.asNameMap()[g['state']] ?? GoalState.active,
-            checks: (g['checks'] as num?)?.toInt() ?? 0,
-            lastReason: g['reason'] as String?,
-            setAt: switch (g['setAt']) {
-              final int ms => DateTime.fromMillisecondsSinceEpoch(ms),
-              _ => null,
-            },
-            duration: switch (g['duration']) {
-              final int ms => Duration(milliseconds: ms),
-              _ => null,
-            },
-            tokens: (g['tokens'] as num?)?.toInt(),
-          ),
-        ),
-      );
-    } else {
-      emit(GoalReported(nextSeq, null));
+    // 7. Goal (`/goal`): reconcile host-reported Claude goal_status with
+    // newer `/goal` commands & assistant markers in the transcript (needed
+    // when a session switches to a plugin/Gemini model that handles `/goal`
+    // without rewriting Claude Code's `goal_status` attachment).
+    final hostGoal = switch (update.goal) {
+      final Map<String, Object?> g => KernelGoal(
+        g['condition'] as String? ?? '',
+        state: GoalState.values.asNameMap()[g['state']] ?? GoalState.active,
+        checks: (g['checks'] as num?)?.toInt() ?? 0,
+        lastReason: g['reason'] as String?,
+        setAt: switch (g['setAt']) {
+          final int ms => DateTime.fromMillisecondsSinceEpoch(ms),
+          _ => null,
+        },
+        duration: switch (g['duration']) {
+          final int ms => Duration(milliseconds: ms),
+          _ => null,
+        },
+        tokens: (g['tokens'] as num?)?.toInt(),
+      ),
+      _ => null,
+    };
+    if (_localGoalOverride case final ov?) {
+      final hostFresh = hostGoal?.setAt != null &&
+          hostGoal!.setAt!.isAfter(ov.at.add(const Duration(seconds: 1)));
+      final hostCleared = ov.cleared && hostGoal == null;
+      final hostMatched = !ov.cleared &&
+          hostGoal != null &&
+          hostGoal.condition.trim() == ov.condition?.trim();
+      if (hostFresh || hostCleared || hostMatched) {
+        _localGoalOverride = null;
+      }
     }
+    final reconciledGoal = reconcileRemoteGoal(
+      hostGoal: hostGoal,
+      items: _syncedItems,
+      localOverride: _localGoalOverride,
+    );
+    emit(GoalReported(nextSeq, reconciledGoal));
 
     // 8. Context window usage
     if (update.context case final Map<String, Object?> ctx) {
@@ -845,6 +869,28 @@ class LinkAgentKernel
           if (edit.revertFiles != null) 'revertFiles': edit.revertFiles,
         });
         return;
+      }
+
+      final parsedGoalCmd = parseGoalSlashCommand(wireText);
+      if (parsedGoalCmd != null) {
+        final nowAt = DateTime.now();
+        _localGoalOverride = (
+          cleared: parsedGoalCmd.cleared,
+          condition: parsedGoalCmd.condition,
+          at: nowAt,
+        );
+        emit(
+          GoalReported(
+            nextSeq,
+            parsedGoalCmd.cleared
+                ? null
+                : KernelGoal(
+                    parsedGoalCmd.condition!,
+                    state: GoalState.active,
+                    setAt: nowAt,
+                  ),
+          ),
+        );
       }
 
       String? optimisticQueueId;
@@ -1479,4 +1525,115 @@ class _RemoteModelSetting implements ModelSetting {
     _selected = id;
     onPick(model, id);
   }
+}
+
+final _goalSlashPattern = RegExp(
+  r'^/goal(?:\s+([\s\S]*))?$',
+  caseSensitive: false,
+);
+const _goalClearArgs = {'clear', 'off', 'cancel', 'stop', 'reset', 'none'};
+
+/// Parses a user `/goal ...` slash command. Returns `null` when [text] is not
+/// a `/goal` mutation command (e.g. plain text or bare `/goal` status check).
+({bool cleared, String? condition})? parseGoalSlashCommand(String text) {
+  final match = _goalSlashPattern.firstMatch(text.trim());
+  if (match == null) return null;
+  final arg = (match.group(1) ?? '').trim();
+  if (arg.isEmpty) return null;
+  if (_goalClearArgs.contains(arg.toLowerCase())) {
+    return (cleared: true, condition: null);
+  }
+  return (cleared: false, condition: arg);
+}
+
+/// Reconciles the host's reported [hostGoal] against newer `/goal` commands or
+/// `<!-- GOAL_CANCELLED -->` / `<!-- GOAL_MET -->` assistant markers present in
+/// the synced transcript [items] and any optimistic [localOverride].
+///
+/// This prevents stale Claude Code `goal_status` attachments from pinning the
+/// GoalPanel after switching a conversation to a plugin/Gemini model.
+KernelGoal? reconcileRemoteGoal({
+  required KernelGoal? hostGoal,
+  required List<ChatItem?> items,
+  ({bool cleared, String? condition, DateTime at})? localOverride,
+}) {
+  var txIndex = -1;
+  var txCleared = false;
+  String? txCondition;
+  GoalState txState = GoalState.active;
+  DateTime? txAt;
+
+  for (var i = 0; i < items.length; i++) {
+    final item = items[i];
+    if (item is UserMessageItem) {
+      final parsed = parseGoalSlashCommand(item.text);
+      if (parsed == null) continue;
+      txIndex = i;
+      txCleared = parsed.cleared;
+      txCondition = parsed.condition;
+      txState = GoalState.active;
+      txAt = item.sentAt;
+    } else if (item is AssistantTextItem) {
+      final text = item.text;
+      if (text.contains('<!-- GOAL_CANCELLED -->')) {
+        txIndex = i;
+        txCleared = true;
+        txCondition = null;
+        txState = GoalState.active;
+        txAt = item.at ?? txAt;
+      } else if ((text.contains('<!-- GOAL_MET -->') ||
+              text.contains('<!-- GOAL_COMPLETE -->')) &&
+          txCondition != null) {
+        txIndex = i;
+        txCleared = false;
+        txState = GoalState.met;
+        txAt = item.at ?? txAt;
+      }
+    }
+  }
+
+  // 1. Optimistic local clear/set takes precedence while waiting for the host
+  //    or when the host still reports an older goal_status timestamp.
+  if (localOverride != null) {
+    final txAfterOverride = txAt != null &&
+        txAt.isAfter(localOverride.at.add(const Duration(seconds: 2)));
+    final hostAfterOverride = hostGoal?.setAt != null &&
+        hostGoal!.setAt!.isAfter(
+          localOverride.at.add(const Duration(seconds: 2)),
+        );
+    if (!txAfterOverride && !hostAfterOverride) {
+      return localOverride.cleared
+          ? null
+          : KernelGoal(
+              localOverride.condition!,
+              state: GoalState.active,
+              setAt: localOverride.at,
+            );
+    }
+  }
+
+  // 2. If transcript recorded a `/goal` mutation newer than `hostGoal`,
+  //    prefer the transcript state over a stale Claude Code attachment.
+  if (txIndex >= 0) {
+    if (hostGoal == null) {
+      return txCleared || txCondition == null
+          ? null
+          : KernelGoal(txCondition, state: txState, setAt: txAt);
+    }
+    final hostSetAt = hostGoal.setAt;
+    final txStrictlyNewerByTime = txAt != null &&
+        hostSetAt != null &&
+        txAt.isAfter(hostSetAt.add(const Duration(seconds: 2)));
+    final txNewerWithoutTimestamps = (txAt == null || hostSetAt == null) &&
+        (txCleared ||
+            (txCondition != null &&
+                txCondition.trim() != hostGoal.condition.trim()));
+    if (txStrictlyNewerByTime || txNewerWithoutTimestamps) {
+      return txCleared || txCondition == null
+          ? null
+          : KernelGoal(txCondition, state: txState, setAt: txAt);
+    }
+  }
+
+  return hostGoal;
 }
