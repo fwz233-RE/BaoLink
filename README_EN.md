@@ -8,7 +8,7 @@
   <p>
     <a href="https://github.com/fwz233-RE/BaoLink/releases"><img src="https://img.shields.io/github/v/release/fwz233-RE/BaoLink?style=flat-square&color=1B6EF3" alt="GitHub Release" /></a>
     <a href="LICENSE"><img src="https://img.shields.io/badge/License-GPLv3-00838F?style=flat-square" alt="License: GPL-3.0" /></a>
-    <img src="https://img.shields.io/badge/Platforms-Windows%20x64%20%7C%20Linux%20x86__64%20%7C%20Linux%20ARM64-0842A0?style=flat-square" alt="Platforms" />
+    <img src="https://img.shields.io/badge/Releases-Linux%20x86__64%20%7C%20Win%20Bridge%20x64-0842A0?style=flat-square" alt="Releases" />
     <img src="https://img.shields.io/badge/Protocol-baocode%2Flink%2F2-2563EB?style=flat-square" alt="Protocol" />
   </p>
 </div>
@@ -41,9 +41,9 @@ Grab the latest prebuilt binaries from [**GitHub Releases**](https://github.com/
 
 | Platform | Architecture | Packages | Notes |
 | --- | --- | --- | --- |
-| **Windows** | `x86_64` | `BaoLink-*-windows-x64-setup.exe`<br>`BaoLink-*-windows-x64.zip` | Uses a standalone `AppId` and `%LOCALAPPDATA%\Programs\BaoLink` so it coexists cleanly alongside BaoCode |
-| **Linux (x86)** | `x86_64` (`amd64`) | `BaoLink-*-linux-amd64.deb`<br>`BaoLink-*-linux-amd64.tar.gz` | Compatible with Ubuntu 20.04+, Debian 11+, Mint, Pop!_OS (`glibc >= 2.31`) |
-| **Linux (ARM)** | `aarch64` (`arm64`) | `BaoLink-*-linux-arm64.deb`<br>`BaoLink-*-linux-arm64.tar.gz` | Compatible with Raspberry Pi 4/5, RK3588 SBCs, Ubuntu ARM64, Armbian (`glibc >= 2.31`) |
+| **Linux Client** | `x86_64` (`amd64`) | `BaoLink-*-linux-amd64.deb`<br>`BaoLink-*-linux-amd64.tar.gz` | Official prebuilt releases for Ubuntu 20.04+, Debian 11+, Mint, Pop!_OS (`glibc >= 2.31`) |
+| **Windows Host Bridge** | `x86_64` | `BaoLinkBridge-*-windows-x64.exe`<br>`BaoLinkBridge-*-windows-x64.zip` | Optional lightweight single-file companion for a Windows host running official BaoCode (local zero-network WeChat guard + embedded offline WHQL-signed `usbip-win2` mic driver) |
+| **Windows Client / Linux ARM64** | `x86_64` / `aarch64` | Build from source | Prebuilt Windows client (and Linux ARM64) binaries are currently not published starting with `v1.0.3`; please clone the repository and build from source below |
 
 ## Building from Source
 

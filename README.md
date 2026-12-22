@@ -8,7 +8,7 @@
   <p>
     <a href="https://github.com/fwz233-RE/BaoLink/releases"><img src="https://img.shields.io/github/v/release/fwz233-RE/BaoLink?style=flat-square&color=1B6EF3" alt="GitHub Release" /></a>
     <a href="LICENSE"><img src="https://img.shields.io/badge/License-GPLv3-00838F?style=flat-square" alt="License: GPL-3.0" /></a>
-    <img src="https://img.shields.io/badge/Platforms-Windows%20x64%20%7C%20Linux%20x86__64%20%7C%20Linux%20ARM64-0842A0?style=flat-square" alt="Platforms" />
+    <img src="https://img.shields.io/badge/Releases-Linux%20x86__64%20%7C%20Win%20Bridge%20x64-0842A0?style=flat-square" alt="Releases" />
     <img src="https://img.shields.io/badge/Protocol-baocode%2Flink%2F2-2563EB?style=flat-square" alt="Protocol" />
   </p>
 </div>
@@ -76,25 +76,24 @@ flowchart LR
 
 前往 [**GitHub Releases**](https://github.com/fwz233-RE/BaoLink/releases) 下载对应平台安装包：
 
-| 平台 | 架构 | 安装包格式 | 说明 |
+| 平台 | 架构 | 发布格式 | 说明 |
 | --- | --- | --- | --- |
-| **Windows** | `x86_64` | `BaoLink-*-windows-x64-setup.exe`<br>`BaoLink-*-windows-x64.zip` | 独立 `AppId` 安装包与便携版，可与原版 BaoCode 并存安装，互不覆盖 |
-| **Linux (x86)** | `x86_64` (`amd64`) | `BaoLink-*-linux-amd64.deb`<br>`BaoLink-*-linux-amd64.tar.gz` | 适用于 Ubuntu / Debian / Mint / Deepin 等主流 x86_64 桌面发行版（`glibc >= 2.31`） |
-| **Linux (ARM)** | `aarch64` (`arm64`) | `BaoLink-*-linux-arm64.deb`<br>`BaoLink-*-linux-arm64.tar.gz` | 适用于树莓派 4/5、RK3588（香橙派 / Radxa）、Ubuntu ARM64、Armbian 等设备（`glibc >= 2.31`） |
+| **Linux 客户端** | `x86_64` (`amd64`) | `BaoLink-*-linux-amd64.deb`<br>`BaoLink-*-linux-amd64.tar.gz` | 官方预编译发布，适用于 Ubuntu / Debian / Mint / Deepin 等主流 x86_64 桌面发行版（`glibc >= 2.31`） |
+| **Windows 被控端辅助桥** | `x86_64` | `BaoLinkBridge-*-windows-x64.exe`<br>`BaoLinkBridge-*-windows-x64.zip` | 可选独立轻量托盘工具（内置离线驱动与本机微信防误触），搭配被控机官方 BaoCode 使用 |
+| **Windows 客户端 / Linux ARM64** | `x86_64` / `aarch64` | 仅提供源码自行构建 | 自 `v1.0.3` 起暂不提供预编译安装包，如需使用请下载源码按下方指南自行构建 |
 
 ### Linux `.deb` 安装
 
 ```bash
 # x86_64 (amd64)
 sudo apt install ./BaoLink-1.0.3-linux-amd64.deb
-
-# ARM64 (aarch64)
-sudo apt install ./BaoLink-1.0.3-linux-arm64.deb
 ```
 
-### Windows 安装
+### 关于 Windows 客户端（及 Linux ARM64）
 
-直接运行 `BaoLink-1.0.3-windows-x64-setup.exe`（默认按当前用户安装至 `%LOCALAPPDATA%\Programs\BaoLink`，无需管理员权限，不会覆盖本机已安装的 `BaoCode`），或解压 `BaoLink-1.0.3-windows-x64.zip` 后直接运行 `baolink.exe`。
+> **说明**：本项目自 `v1.0.3` 起**暂不考虑官方预构建 Windows 端 BaoLink 客户端安装包**（及 Linux ARM64 包）。如果你需要在 Windows 端运行 BaoLink 客户端，请自行克隆本仓库源码，并参照下方「[从源码构建](#从源码构建)」步骤在本机编译（支持独立 `AppId` 安装至 `%LOCALAPPDATA%\Programs\BaoLink`，不会覆盖原版 `BaoCode`）。
+>
+> 若 Windows 电脑仅作为**被控主力机**，只需安装官方原版 **BaoCode**，再按需运行下方单文件辅助桥 `BaoLinkBridge.exe` 即可，无需安装 Windows 版 BaoLink 客户端。
 
 ### Windows 被控端可选辅助桥（`BaoLinkBridge.exe`）
 
