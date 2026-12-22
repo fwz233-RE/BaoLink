@@ -265,6 +265,11 @@ class _LinkScreenViewState extends State<LinkScreenView>
   bool get _canWriteRemoteClipboard =>
       _controlEnabled && (_hostStatus?.canControl ?? true);
 
+  bool get _isRemoteRelayWithoutLanBridge =>
+      widget.controller.currentPath.kind == LinkPathKind.relay &&
+      _wechatClients.isEmpty &&
+      _micChannel == null;
+
   @override
   void initState() {
     super.initState();
@@ -307,6 +312,7 @@ class _LinkScreenViewState extends State<LinkScreenView>
         (client) {
           client.setOption(SocketOption.tcpNoDelay, true);
           _wechatClients.add(client);
+          if (mounted) setState(() {});
           if (_micEnabled && _micChannel == null) {
             final capturer = _micCapturer;
             if (capturer != null) {
@@ -340,6 +346,7 @@ class _LinkScreenViewState extends State<LinkScreenView>
                 onDone: () {
                   _wechatClients.remove(client);
                   client.destroy();
+                  if (mounted) setState(() {});
                 },
               );
         },
@@ -392,6 +399,10 @@ class _LinkScreenViewState extends State<LinkScreenView>
       }
 
       if (openedChannel == null && _wechatClients.isEmpty) {
+        if (widget.controller.currentPath.kind == LinkPathKind.relay) {
+          _showNotice('远程麦克风仅支持同 Wi-Fi 局域网直连（微信防误触已在被控电脑本机生效）');
+          return;
+        }
         _showNotice('正在连接被控端虚拟麦克风桥…');
         for (var i = 0; i < 25 && _wechatClients.isEmpty && mounted; i++) {
           await Future<void>.delayed(const Duration(milliseconds: 100));
@@ -399,7 +410,7 @@ class _LinkScreenViewState extends State<LinkScreenView>
       }
 
       if (openedChannel == null && _wechatClients.isEmpty) {
-        _showNotice('被控端未连接麦克风接收服务');
+        _showNotice('被控端未连接麦克风接收服务（请确认已启动 BaoLinkBridge）');
         return;
       }
 
@@ -1504,7 +1515,11 @@ class _LinkScreenViewState extends State<LinkScreenView>
                   icon: _wechatGuardEnabled
                       ? Icons.verified_user_rounded
                       : Icons.shield_outlined,
-                  tooltip: _wechatGuardEnabled ? '微信防误触: 开' : '微信防误触: 关',
+                  tooltip: !_wechatGuardEnabled
+                      ? '微信防误触: 关（仅关闭客户端红框拦截）'
+                      : (_wechatClients.isNotEmpty
+                            ? '微信防误触: 开（本机 + 客户端双保险）'
+                            : '微信防误触: 开（远程模式由被控端本机守护）'),
                   active: _wechatGuardEnabled,
                   onTap: () {
                     setState(() {
@@ -1522,9 +1537,14 @@ class _LinkScreenViewState extends State<LinkScreenView>
                   icon: _micEnabled
                       ? Icons.mic_rounded
                       : Icons.mic_off_rounded,
-                  tooltip: _micEnabled ? '麦克风传入电脑: 开' : '麦克风传入电脑: 关',
+                  tooltip: _micEnabled
+                      ? '麦克风传入电脑: 开'
+                      : (_isRemoteRelayWithoutLanBridge
+                            ? '麦克风传入电脑（仅同 Wi-Fi 局域网可用）'
+                            : '麦克风传入电脑: 关'),
                   active: _micEnabled,
                   busy: _micStarting,
+                  dimmed: _isRemoteRelayWithoutLanBridge && !_micEnabled,
                   activeColor: const Color(0xFF10B981),
                   level: _micLevel,
                   onTap: _toggleMic,
@@ -1901,6 +1921,7 @@ class _ScreenIconToggle extends StatelessWidget {
     required this.onTap,
     this.active = false,
     this.busy = false,
+    this.dimmed = false,
     this.activeColor = const Color(0xFF38BDF8),
     this.level = 0.0,
   });
@@ -1910,6 +1931,7 @@ class _ScreenIconToggle extends StatelessWidget {
   final VoidCallback onTap;
   final bool active;
   final bool busy;
+  final bool dimmed;
   final Color activeColor;
   final double level;
 
@@ -1952,7 +1974,11 @@ class _ScreenIconToggle extends StatelessWidget {
                 : Icon(
                     icon,
                     size: 14.5,
-                    color: active ? activeColor : AppColors.textMuted,
+                    color: active
+                        ? activeColor
+                        : (dimmed
+                              ? AppColors.textMuted.withValues(alpha: 0.42)
+                              : AppColors.textMuted),
                   ),
           ),
         ),

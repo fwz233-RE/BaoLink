@@ -565,7 +565,7 @@ void main() {
       );
       await tester.pump(const Duration(milliseconds: 80));
       expect(find.byType(Texture), findsOneWidget);
-      expect(find.byTooltip('微信防误触: 开'), findsOneWidget);
+      expect(find.byTooltip('微信防误触: 开（远程模式由被控端本机守护）'), findsOneWidget);
 
       // Feed a live Z-order snapshot:
       // - Top layer: Chrome/Editor standing in front on left side (0.05..0.40, 0.10..0.90)
@@ -622,7 +622,7 @@ void main() {
       // 4. Toggling icon-only WeChat guard button temporarily allows clicking WeChat.
       await tester.tap(find.byKey(const Key('baolink_toggle_wechat_guard')));
       await tester.pump(const Duration(milliseconds: 30));
-      expect(find.byTooltip('微信防误触: 关'), findsOneWidget);
+      expect(find.byTooltip('微信防误触: 关（仅关闭客户端红框拦截）'), findsOneWidget);
 
       fakeHost.injected.clear();
       await tester.tapAt(
@@ -884,6 +884,100 @@ void main() {
     },
   );
 
+  testWidgets(
+    'Remote relay mode shows LAN-only mic tooltip and immediate notice without blocking',
+    (tester) async {
+      await tester.binding.setSurfaceSize(const Size(1650, 850));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+
+      final net = MemoryLinkNetwork();
+      final hostNode = net.node('host-relay-mic');
+      final clientNode = net.node('client-relay-mic');
+      final fakeHost = _FakeScreenHost();
+      final screenHostService = ScreenHostService(
+        host: fakeHost,
+        virtualDisplayIdleDisableDelay: Duration.zero,
+      )..configure(allowView: true, allowControl: true);
+
+      LinkPeer? serverPeer;
+      final serverSub = hostNode.incoming.listen((conn) async {
+        serverPeer = await LinkPeer.accept(
+          conn,
+          onChannel: (method, params, channel) {
+            if (method == LinkMethods.screenStream) {
+              return screenHostService.handleChannel(
+                serverPeer!,
+                'BaoLink',
+                params,
+                channel,
+              );
+            }
+            throw const LinkRemoteException(
+              LinkErrors.unsupported,
+              'unsupported',
+            );
+          },
+        );
+      });
+
+      LinkPeer? connectedClient;
+      unawaited(() async {
+        final c = await clientNode.connect(
+          const LinkAddress('host-relay-mic'),
+        );
+        connectedClient = await LinkPeer.connect(c);
+      }());
+      await tester.pump(const Duration(milliseconds: 60));
+      final clientPeer = connectedClient!;
+
+      final controller = _HeaderTestController(
+        clientPeer,
+        testPath: const LinkPath(
+          LinkPathKind.relay,
+          rtt: Duration(milliseconds: 48),
+          relay: 'https://relay.example',
+        ),
+      );
+      final fakeViewer = _FakeScreenViewer();
+      final fakeMic = _FakeMicCapturer();
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: SizedBox(
+              width: 1600,
+              height: 800,
+              child: LinkScreenView(
+                controller: controller,
+                viewerFactory: () => fakeViewer,
+                micCapturerFactory: () => fakeMic,
+                enableWeChatBoundsServer: false,
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pump(const Duration(milliseconds: 80));
+
+      expect(find.byTooltip('麦克风传入电脑（仅同 Wi-Fi 局域网可用）'), findsOneWidget);
+
+      await tester.tap(find.byKey(const Key('baolink_toggle_mic')));
+      await tester.pump(const Duration(milliseconds: 80));
+
+      expect(
+        find.text('远程麦克风仅支持同 Wi-Fi 局域网直连（微信防误触已在被控电脑本机生效）'),
+        findsOneWidget,
+      );
+      expect(fakeMic.started, isFalse);
+
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pump(const Duration(seconds: 3));
+      await serverSub.cancel();
+      await clientPeer.close();
+      await serverPeer?.close();
+    },
+  );
+
   test('reconcileRemoteGoal clears stale host goal and tracks newer /goal after model switch', () {
     final t0 = DateTime(2026, 12, 20, 19, 20, 13);
     final t1 = DateTime(2026, 12, 20, 19, 57, 10);
@@ -981,9 +1075,16 @@ class _FakeMicCapturer extends MicPcmCapturer {
 }
 
 class _HeaderTestController extends LinkClientController {
-  _HeaderTestController(this._testPeer) : super(enableLanDiscovery: false);
+  _HeaderTestController(
+    this._testPeer, {
+    this.testPath = const LinkPath(
+      LinkPathKind.direct,
+      rtt: Duration(milliseconds: 13),
+    ),
+  }) : super(enableLanDiscovery: false);
 
   final LinkPeer _testPeer;
+  final LinkPath testPath;
   final PairedDesktop _desktop = PairedDesktop(
     key: Uint8List(32),
     name: 'DESKTOP-7B4CSO4',
@@ -1007,6 +1108,5 @@ class _HeaderTestController extends LinkClientController {
   LinkClientPhase get phase => LinkClientPhase.connected;
 
   @override
-  LinkPath get currentPath =>
-      const LinkPath(LinkPathKind.direct, rtt: Duration(milliseconds: 13));
+  LinkPath get currentPath => testPath;
 }

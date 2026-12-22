@@ -1,12 +1,14 @@
 <#
 .SYNOPSIS
     Builds and installs the optional BaoLink Windows Host Bridge (BaoLinkBridge.exe)
+    with the embedded offline Microsoft WHQL-signed usbip-win2 virtual microphone driver
     using the built-in .NET Framework C# compiler (no Visual Studio required).
 #>
 param(
     [string]$InstallDir = "$env:LOCALAPPDATA\Programs\BaoLink",
     [switch]$AutoStart,
     [switch]$StartNow,
+    [switch]$InstallDriver,
     [string[]]$PeerIps = @()
 )
 
@@ -15,6 +17,7 @@ $ErrorActionPreference = "Stop"
 $scriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
 $repoRoot = Split-Path -Parent (Split-Path -Parent $scriptDir)
 $sourceCs = Join-Path $scriptDir "BaoLinkBridge.cs"
+$driverZip = Join-Path $scriptDir "drivers\usbip2_x64.zip"
 $iconIco = Join-Path $repoRoot "windows\runner\resources\app_icon.ico"
 $csc = "C:\Windows\Microsoft.NET\Framework64\v4.0.30319\csc.exe"
 
@@ -39,10 +42,14 @@ $cscArgs = @(
     "/unsafe",
     "/out:$outExe",
     "/r:System.Windows.Forms.dll",
-    "/r:System.Drawing.dll"
+    "/r:System.Drawing.dll",
+    "/r:System.IO.Compression.dll"
 )
 if (Test-Path $iconIco) {
     $cscArgs += "/win32icon:$iconIco"
+}
+if (Test-Path $driverZip) {
+    $cscArgs += "/resource:$driverZip,BaoLinkBridge.usbip2_x64.zip"
 }
 $cscArgs += $sourceCs
 
@@ -60,6 +67,12 @@ if ($PeerIps.Count -gt 0) {
     $lines = @("# BaoLink LAN client IPs (one per line)") + $PeerIps
     [IO.File]::WriteAllText($cfgPath, ($lines -join "`r`n") + "`r`n", (New-Object System.Text.UTF8Encoding($false)))
     Write-Host "Saved peer hints: $cfgPath"
+}
+
+if ($InstallDriver) {
+    $drv = Start-Process -FilePath $outExe -ArgumentList "--install-driver" -Wait -PassThru -NoNewWindow
+    if ($drv.ExitCode -ne 0) { throw "Virtual microphone driver installation failed (exit $($drv.ExitCode))" }
+    Write-Host "Virtual microphone driver (usbip-win2) is installed and ready."
 }
 
 if ($AutoStart) {

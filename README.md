@@ -86,15 +86,22 @@ flowchart LR
 
 ```bash
 # x86_64 (amd64)
-sudo apt install ./BaoLink-1.0.2-linux-amd64.deb
+sudo apt install ./BaoLink-1.0.3-linux-amd64.deb
 
 # ARM64 (aarch64)
-sudo apt install ./BaoLink-1.0.2-linux-arm64.deb
+sudo apt install ./BaoLink-1.0.3-linux-arm64.deb
 ```
 
 ### Windows 安装
 
-直接运行 `BaoLink-1.0.2-windows-x64-setup.exe`（默认按当前用户安装至 `%LOCALAPPDATA%\Programs\BaoLink`，无需管理员权限，不会覆盖本机已安装的 `BaoCode`），或解压 `BaoLink-1.0.2-windows-x64.zip` 后直接运行 `baolink.exe`。
+直接运行 `BaoLink-1.0.3-windows-x64-setup.exe`（默认按当前用户安装至 `%LOCALAPPDATA%\Programs\BaoLink`，无需管理员权限，不会覆盖本机已安装的 `BaoCode`），或解压 `BaoLink-1.0.3-windows-x64.zip` 后直接运行 `baolink.exe`。
+
+### Windows 被控端可选辅助桥（`BaoLinkBridge.exe`）
+
+如果在被控的 Windows 主机上运行官方原版 `BaoCode`，可额外下载 Release 中的独立轻量单文件 **`BaoLinkBridge.exe`**（约 225 KB，闲置 0% CPU，支持开机自启）：
+
+- **零网络依赖的本机微信防误触**：通过 Windows 底层模拟键鼠钩子只拦截远程注入落在微信上的点击/滚轮与按键（物理键鼠 100% 放行），同 Wi-Fi、外网热点或手机控屏均直接生效。
+- **内置离线虚拟麦克风驱动（同 Wi-Fi 局域网可用）**：单文件已内嵌开源微软 WHQL 签名的 `usbip-win2`（GPL-3.0）驱动，右键托盘图标即可离线一键安装（仅首次装驱动需 UAC，后续永久免弹框）。详见 [`tool/windows_bridge/README.md`](tool/windows_bridge/README.md)。
 
 ## 快速配对指南
 

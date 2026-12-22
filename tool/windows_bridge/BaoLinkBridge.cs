@@ -4,10 +4,13 @@ using System.Diagnostics;
 using System.Drawing;
 using System.Globalization;
 using System.IO;
+using System.IO.Compression;
 using System.Net;
 using System.Net.NetworkInformation;
 using System.Net.Sockets;
+using System.Reflection;
 using System.Runtime.InteropServices;
+using System.Security.Principal;
 using System.Text;
 using System.Threading;
 using System.Windows.Forms;
@@ -24,8 +27,11 @@ namespace BaoWeChatBoundsSync
         private const uint MONITORINFOF_PRIMARY = 1;
         private const string AutoStartRegPath = @"Software\Microsoft\Windows\CurrentVersion\Run";
         private const string AutoStartValueName = "BaoLinkBridge";
+        private const string BridgePrefsRegPath = @"Software\BaoLink\Bridge";
+        private const string LocalGuardPrefName = "LocalWeChatGuardEnabled";
+        private const string DriverPromptedPrefName = "DriverHintShown";
 
-        private static readonly string[] WeChatProcessNames = new[]
+        internal static readonly string[] WeChatProcessNames = new[]
         {
             "Weixin",
             "WeChat",
@@ -112,6 +118,75 @@ namespace BaoWeChatBoundsSync
         private static volatile int _connectedPeerCount = 0;
         private static readonly List<string> _cliPeers = new List<string>();
 
+        private static bool IsLocalGuardEnabledPref()
+        {
+            try
+            {
+                using (var key = Registry.CurrentUser.OpenSubKey(BridgePrefsRegPath, false))
+                {
+                    if (key == null) return true;
+                    object val = key.GetValue(LocalGuardPrefName);
+                    if (val is int) return ((int)val) != 0;
+                    return true;
+                }
+            }
+            catch
+            {
+                return true;
+            }
+        }
+
+        private static void SetLocalGuardEnabledPref(bool enable)
+        {
+            try
+            {
+                using (var key = Registry.CurrentUser.CreateSubKey(BridgePrefsRegPath))
+                {
+                    if (key != null)
+                    {
+                        key.SetValue(LocalGuardPrefName, enable ? 1 : 0, RegistryValueKind.DWord);
+                    }
+                }
+            }
+            catch
+            {
+            }
+        }
+
+        private static bool WasDriverHintShown()
+        {
+            try
+            {
+                using (var key = Registry.CurrentUser.OpenSubKey(BridgePrefsRegPath, false))
+                {
+                    if (key == null) return false;
+                    object val = key.GetValue(DriverPromptedPrefName);
+                    return val is int && ((int)val) != 0;
+                }
+            }
+            catch
+            {
+                return false;
+            }
+        }
+
+        private static void MarkDriverHintShown()
+        {
+            try
+            {
+                using (var key = Registry.CurrentUser.CreateSubKey(BridgePrefsRegPath))
+                {
+                    if (key != null)
+                    {
+                        key.SetValue(DriverPromptedPrefName, 1, RegistryValueKind.DWord);
+                    }
+                }
+            }
+            catch
+            {
+            }
+        }
+
         private static bool IsAutoStartEnabled()
         {
             try
@@ -186,6 +261,50 @@ namespace BaoWeChatBoundsSync
                 {
                     return BaoVirtualMicHost.RunSelfTest();
                 }
+                if (a == "--self-test-guard")
+                {
+                    return LocalWeChatInputGuard.RunSelfTest();
+                }
+                if (a == "--driver-status")
+                {
+                    bool ready = BaoDriverInstaller.IsDriverReady();
+                    bool bundled = BaoDriverInstaller.HasOfflinePackage();
+                    Console.WriteLine(
+                        "{\"ready\":" + (ready ? "true" : "false") +
+                        ",\"offlinePackage\":" + (bundled ? "true" : "false") +
+                        ",\"is64BitOS\":" + (Environment.Is64BitOperatingSystem ? "true" : "false") + "}");
+                    return ready ? 0 : 1;
+                }
+                if (a == "--install-driver")
+                {
+                    string msg;
+                    bool ok = BaoDriverInstaller.Install(out msg);
+                    Console.WriteLine(msg);
+                    return ok ? 0 : 1;
+                }
+                if (a == "--install-driver-elevated")
+                {
+                    string resultFile = (i + 1 < args.Length) ? args[++i] : null;
+                    string msg;
+                    bool ok = BaoDriverInstaller.InstallElevated(out msg);
+                    BaoDriverInstaller.WriteResultFile(resultFile, ok, msg);
+                    return ok ? 0 : 1;
+                }
+                if (a == "--uninstall-driver")
+                {
+                    string msg;
+                    bool ok = BaoDriverInstaller.Uninstall(out msg);
+                    Console.WriteLine(msg);
+                    return ok ? 0 : 1;
+                }
+                if (a == "--uninstall-driver-elevated")
+                {
+                    string resultFile = (i + 1 < args.Length) ? args[++i] : null;
+                    string msg;
+                    bool ok = BaoDriverInstaller.UninstallElevated(out msg);
+                    BaoDriverInstaller.WriteResultFile(resultFile, ok, msg);
+                    return ok ? 0 : 1;
+                }
                 if (a == "--enable-autostart")
                 {
                     return SetAutoStartEnabled(true) ? 0 : 1;
@@ -218,15 +337,98 @@ namespace BaoWeChatBoundsSync
                 Application.EnableVisualStyles();
                 Application.SetCompatibleTextRenderingDefault(false);
 
+                using (var localGuard = new LocalWeChatInputGuard())
                 using (var trayIcon = LoadTrayIcon())
                 using (var tray = new NotifyIcon())
                 {
+                    localGuard.Enabled = IsLocalGuardEnabledPref();
+                    localGuard.Start();
+
                     tray.Icon = trayIcon;
-                    tray.Text = "BaoLink 辅助桥（防误触与远程麦克风）";
+                    tray.Text = "BaoLink 辅助桥（本机微信防误触与远程麦克风）";
                     tray.Visible = true;
 
                     var menu = new ContextMenuStrip();
-                    var statusItem = new ToolStripMenuItem("状态: 待机 (0 连接)") { Enabled = false };
+                    var statusItem = new ToolStripMenuItem("状态: 待机 (低功耗休眠)") { Enabled = false };
+                    var localGuardItem = new ToolStripMenuItem("本机微信防误触（断网/外网也生效）")
+                    {
+                        CheckOnClick = false,
+                        Checked = localGuard.Enabled,
+                    };
+                    localGuardItem.Click += (s, e) =>
+                    {
+                        bool next = !localGuard.Enabled;
+                        localGuard.Enabled = next;
+                        SetLocalGuardEnabledPref(next);
+                        localGuardItem.Checked = next;
+                    };
+
+                    var driverItem = new ToolStripMenuItem("虚拟麦克风驱动: 检测中…");
+                    driverItem.Click += (s, e) =>
+                    {
+                        bool alreadyReady = BaoDriverInstaller.IsDriverReady();
+                        if (alreadyReady)
+                        {
+                            var ans = MessageBox.Show(
+                                "虚拟麦克风驱动（usbip-win2）已安装并就绪。\r\n\r\n" +
+                                "是否要重新校验/修复安装驱动？（仅安装时弹一次管理员确认）",
+                                "BaoLink 辅助桥",
+                                MessageBoxButtons.YesNo,
+                                MessageBoxIcon.Information);
+                            if (ans != DialogResult.Yes) return;
+                        }
+                        else
+                        {
+                            var ans = MessageBox.Show(
+                                "将使用内置的离线微软签名驱动（usbip-win2）安装虚拟 USB 麦克风控制器。\r\n\r\n" +
+                                "仅本次安装需要管理员权限（UAC），装好后开关远程麦克风永久免弹框。\r\n是否立即安装？",
+                                "BaoLink 辅助桥 - 安装虚拟麦克风驱动",
+                                MessageBoxButtons.YesNo,
+                                MessageBoxIcon.Question);
+                            if (ans != DialogResult.Yes) return;
+                        }
+
+                        var installThread = new Thread(() =>
+                        {
+                            string msg;
+                            bool ok = BaoDriverInstaller.Install(out msg);
+                            if (ok)
+                            {
+                                BaoVirtualMicHost.Instance.Initialize();
+                            }
+                            MessageBox.Show(
+                                msg,
+                                ok ? "BaoLink 辅助桥 - 安装成功" : "BaoLink 辅助桥 - 安装未完成",
+                                MessageBoxButtons.OK,
+                                ok ? MessageBoxIcon.Information : MessageBoxIcon.Warning);
+                        }) { IsBackground = true };
+                        installThread.Start();
+                    };
+
+                    var uninstallDriverItem = new ToolStripMenuItem("卸载虚拟麦克风驱动");
+                    uninstallDriverItem.Click += (s, e) =>
+                    {
+                        var ans = MessageBox.Show(
+                            "确定要卸载 usbip-win2 虚拟麦克风驱动吗？\r\n卸载后远程麦克风将不可用（本机微信防误触不受影响）。",
+                            "BaoLink 辅助桥",
+                            MessageBoxButtons.YesNo,
+                            MessageBoxIcon.Warning);
+                        if (ans != DialogResult.Yes) return;
+
+                        var uninstallThread = new Thread(() =>
+                        {
+                            BaoVirtualMicHost.Instance.Dispose();
+                            string msg;
+                            bool ok = BaoDriverInstaller.Uninstall(out msg);
+                            MessageBox.Show(
+                                msg,
+                                ok ? "BaoLink 辅助桥 - 已卸载" : "BaoLink 辅助桥 - 卸载失败",
+                                MessageBoxButtons.OK,
+                                ok ? MessageBoxIcon.Information : MessageBoxIcon.Warning);
+                        }) { IsBackground = true };
+                        uninstallThread.Start();
+                    };
+
                     var autoStartItem = new ToolStripMenuItem("开机自动启动")
                     {
                         CheckOnClick = false,
@@ -244,6 +446,7 @@ namespace BaoWeChatBoundsSync
                     exitItem.Click += (s, e) =>
                     {
                         _running = false;
+                        localGuard.Dispose();
                         BaoVirtualMicHost.Instance.Dispose();
                         tray.Visible = false;
                         Application.Exit();
@@ -255,15 +458,50 @@ namespace BaoWeChatBoundsSync
                         bool mic = BaoVirtualMicHost.Instance.IsStreaming;
                         statusItem.Text = n > 0
                             ? (mic ? ("状态: 已连接 (" + n + " 台 · 麦克风直传中)") : ("状态: 已连接 (" + n + " 台设备)"))
-                            : "状态: 待机 (低功耗休眠)";
+                            : (localGuard.Enabled ? "状态: 待机 (低功耗 · 本机防误触守护中)" : "状态: 待机 (低功耗休眠)");
+
+                        long blocked = localGuard.BlockedCount;
+                        localGuardItem.Checked = localGuard.Enabled;
+                        localGuardItem.Text = blocked > 0
+                            ? ("本机微信防误触（已拦截 " + blocked + " 次）")
+                            : "本机微信防误触（断网/外网也生效）";
+
+                        bool drvReady = BaoDriverInstaller.IsDriverReady();
+                        bool hasOffline = BaoDriverInstaller.HasOfflinePackage();
+                        driverItem.Text = drvReady
+                            ? "虚拟麦克风驱动: 已就绪 (usbip-win2)"
+                            : (hasOffline ? "一键安装虚拟麦克风驱动（内置离线包）" : "安装虚拟麦克风驱动（缺少离线驱动包）");
+                        driverItem.Enabled = drvReady || hasOffline;
+                        uninstallDriverItem.Visible = drvReady;
+
                         autoStartItem.Checked = IsAutoStartEnabled();
                     };
 
                     menu.Items.Add(statusItem);
                     menu.Items.Add(new ToolStripSeparator());
+                    menu.Items.Add(localGuardItem);
+                    menu.Items.Add(driverItem);
+                    menu.Items.Add(uninstallDriverItem);
+                    menu.Items.Add(new ToolStripSeparator());
                     menu.Items.Add(autoStartItem);
                     menu.Items.Add(exitItem);
                     tray.ContextMenuStrip = menu;
+
+                    if (!BaoDriverInstaller.IsDriverReady() && BaoDriverInstaller.HasOfflinePackage() && !WasDriverHintShown())
+                    {
+                        MarkDriverHintShown();
+                        try
+                        {
+                            tray.ShowBalloonTip(
+                                6000,
+                                "BaoLink 辅助桥已启动",
+                                "本机微信防误触已开启。如需局域网虚拟麦克风，请右键托盘图标一键离线安装驱动。",
+                                ToolTipIcon.Info);
+                        }
+                        catch
+                        {
+                        }
+                    }
 
                     var worker = new Thread(SyncLoop)
                     {
@@ -2956,6 +3194,1026 @@ namespace BaoWeChatBoundsSync
             Console.WriteLine("Restored default mic after stop: " + afterName + " (" + afterId + ")");
 
             return (rms > 3000.0 && activeName.IndexOf("BaoLink Microphone", StringComparison.OrdinalIgnoreCase) >= 0) ? 0 : 1;
+        }
+    }
+
+    // =========================================================================
+    // Local Windows WeChat Anti-Misclick Guard (Zero-Network Low-Level Hooks)
+    // Intercepts ONLY synthetic/injected mouse clicks/wheel over exposed WeChat
+    // windows and synthetic keyboard input while WeChat is foreground. Real
+    // physical mouse & keyboard events bypass immediately with zero latency.
+    // =========================================================================
+
+    internal sealed class LocalWeChatInputGuard : IDisposable
+    {
+        private const int WH_KEYBOARD_LL = 13;
+        private const int WH_MOUSE_LL = 14;
+        private const uint LLMHF_INJECTED = 0x00000001;
+        private const uint LLMHF_LOWER_IL_INJECTED = 0x00000002;
+        private const uint LLKHF_LOWER_IL_INJECTED = 0x00000002;
+        private const uint LLKHF_INJECTED = 0x00000010;
+        private const uint LLKHF_ALTDOWN = 0x00000020;
+
+        private const int WM_KEYDOWN = 0x0100;
+        private const int WM_KEYUP = 0x0101;
+        private const int WM_SYSKEYDOWN = 0x0104;
+        private const int WM_SYSKEYUP = 0x0105;
+
+        private const int WM_LBUTTONDOWN = 0x0201;
+        private const int WM_LBUTTONUP = 0x0202;
+        private const int WM_RBUTTONDOWN = 0x0204;
+        private const int WM_RBUTTONUP = 0x0205;
+        private const int WM_MBUTTONDOWN = 0x0207;
+        private const int WM_MBUTTONUP = 0x0208;
+        private const int WM_MOUSEWHEEL = 0x020A;
+        private const int WM_XBUTTONDOWN = 0x020B;
+        private const int WM_XBUTTONUP = 0x020C;
+        private const int WM_MOUSEHWHEEL = 0x020E;
+
+        private const uint VK_TAB = 0x09;
+        private const uint VK_LWIN = 0x5B;
+        private const uint VK_RWIN = 0x5C;
+        private const uint GA_ROOT = 2;
+        private const uint PROCESS_QUERY_LIMITED_INFORMATION = 0x1000;
+        private const uint EVENT_SYSTEM_FOREGROUND = 0x0003;
+        private const uint WINEVENT_OUTOFCONTEXT = 0x0000;
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct POINT
+        {
+            public int x;
+            public int y;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct MSLLHOOKSTRUCT
+        {
+            public POINT pt;
+            public uint mouseData;
+            public uint flags;
+            public uint time;
+            public IntPtr dwExtraInfo;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct KBDLLHOOKSTRUCT
+        {
+            public uint vkCode;
+            public uint scanCode;
+            public uint flags;
+            public uint time;
+            public IntPtr dwExtraInfo;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct INPUT
+        {
+            public uint type;
+            public InputUnion U;
+        }
+
+        [StructLayout(LayoutKind.Explicit)]
+        private struct InputUnion
+        {
+            [FieldOffset(0)] public MOUSEINPUT mi;
+            [FieldOffset(0)] public KEYBDINPUT ki;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct MOUSEINPUT
+        {
+            public int dx;
+            public int dy;
+            public uint mouseData;
+            public uint dwFlags;
+            public uint time;
+            public IntPtr dwExtraInfo;
+        }
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct KEYBDINPUT
+        {
+            public ushort wVk;
+            public ushort wScan;
+            public uint dwFlags;
+            public uint time;
+            public IntPtr dwExtraInfo;
+        }
+
+        private delegate IntPtr HookProc(int nCode, IntPtr wParam, IntPtr lParam);
+        private delegate void WinEventDelegate(
+            IntPtr hWinEventHook, uint eventType, IntPtr hwnd,
+            int idObject, int idChild, uint dwEventThread, uint dwmsEventTime);
+
+        [DllImport("user32.dll", SetLastError = true)]
+        private static extern IntPtr SetWindowsHookExW(int idHook, HookProc lpfn, IntPtr hMod, uint dwThreadId);
+
+        [DllImport("user32.dll", SetLastError = true)]
+        private static extern bool UnhookWindowsHookEx(IntPtr hhk);
+
+        [DllImport("user32.dll")]
+        private static extern IntPtr CallNextHookEx(IntPtr hhk, int nCode, IntPtr wParam, IntPtr lParam);
+
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+        private static extern IntPtr GetModuleHandleW(string lpModuleName);
+
+        [DllImport("user32.dll")]
+        private static extern IntPtr WindowFromPoint(POINT pt);
+
+        [DllImport("user32.dll")]
+        private static extern IntPtr GetAncestor(IntPtr hwnd, uint gaFlags);
+
+        [DllImport("user32.dll")]
+        private static extern IntPtr GetForegroundWindow();
+
+        [DllImport("user32.dll")]
+        private static extern uint GetWindowThreadProcessId(IntPtr hWnd, out uint lpdwProcessId);
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        private static extern IntPtr OpenProcess(uint dwDesiredAccess, bool bInheritHandle, uint dwProcessId);
+
+        [DllImport("kernel32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+        private static extern bool QueryFullProcessImageNameW(IntPtr hProcess, uint dwFlags, StringBuilder lpExeName, ref uint lpdwSize);
+
+        [DllImport("kernel32.dll", SetLastError = true)]
+        private static extern bool CloseHandle(IntPtr hObject);
+
+        [DllImport("user32.dll")]
+        private static extern IntPtr SetWinEventHook(
+            uint eventMin, uint eventMax, IntPtr hmodWinEventProc,
+            WinEventDelegate lpfnWinEventProc, uint idProcess, uint idThread, uint dwFlags);
+
+        [DllImport("user32.dll")]
+        private static extern bool UnhookWinEvent(IntPtr hWinEventHook);
+
+        [DllImport("user32.dll", SetLastError = true)]
+        private static extern uint SendInput(uint nInputs, INPUT[] pInputs, int cbSize);
+
+        [DllImport("user32.dll")]
+        private static extern bool SetCursorPos(int x, int y);
+
+        [DllImport("user32.dll")]
+        private static extern bool GetCursorPos(out POINT lpPoint);
+
+        private struct PidCacheEntry
+        {
+            public bool IsProtected;
+            public long ExpiresTick;
+        }
+
+        private readonly HookProc _mouseProc;
+        private readonly HookProc _kbProc;
+        private readonly WinEventDelegate _winEventProc;
+        private readonly Dictionary<uint, PidCacheEntry> _pidCache = new Dictionary<uint, PidCacheEntry>();
+        private readonly HashSet<int> _swallowedMouseButtons = new HashSet<int>();
+        private readonly HashSet<uint> _swallowedVks = new HashSet<uint>();
+        private readonly HashSet<uint> _seenWeChatPids = new HashSet<uint>();
+
+        private IntPtr _mouseHook = IntPtr.Zero;
+        private IntPtr _kbHook = IntPtr.Zero;
+        private IntPtr _fgEventHook = IntPtr.Zero;
+        private uint _extraProtectedPid;
+        private volatile bool _enabled = true;
+        private long _blockedCount;
+        private bool _disposed;
+
+        public bool Enabled
+        {
+            get { return _enabled; }
+            set { _enabled = value; }
+        }
+
+        public long BlockedCount
+        {
+            get { return Interlocked.Read(ref _blockedCount); }
+        }
+
+        public LocalWeChatInputGuard(uint extraProtectedPid = 0)
+        {
+            _extraProtectedPid = extraProtectedPid;
+            _mouseProc = MouseHookCallback;
+            _kbProc = KeyboardHookCallback;
+            _winEventProc = OnForegroundChanged;
+        }
+
+        public void Start()
+        {
+            if (_disposed) return;
+            InstallLowLevelHooks();
+            if (_fgEventHook == IntPtr.Zero)
+            {
+                _fgEventHook = SetWinEventHook(
+                    EVENT_SYSTEM_FOREGROUND,
+                    EVENT_SYSTEM_FOREGROUND,
+                    IntPtr.Zero,
+                    _winEventProc,
+                    0,
+                    0,
+                    WINEVENT_OUTOFCONTEXT);
+            }
+        }
+
+        private void InstallLowLevelHooks()
+        {
+            IntPtr hMod = GetModuleHandleW(null);
+            if (_mouseHook != IntPtr.Zero)
+            {
+                UnhookWindowsHookEx(_mouseHook);
+                _mouseHook = IntPtr.Zero;
+            }
+            if (_kbHook != IntPtr.Zero)
+            {
+                UnhookWindowsHookEx(_kbHook);
+                _kbHook = IntPtr.Zero;
+            }
+            _mouseHook = SetWindowsHookExW(WH_MOUSE_LL, _mouseProc, hMod, 0);
+            _kbHook = SetWindowsHookExW(WH_KEYBOARD_LL, _kbProc, hMod, 0);
+        }
+
+        private void OnForegroundChanged(
+            IntPtr hWinEventHook, uint eventType, IntPtr hwnd,
+            int idObject, int idChild, uint dwEventThread, uint dwmsEventTime)
+        {
+            if (!_enabled || _disposed || hwnd == IntPtr.Zero) return;
+            uint pid;
+            GetWindowThreadProcessId(hwnd, out pid);
+            if (pid == 0) return;
+            if (IsProtectedPidFast(pid) && !_seenWeChatPids.Contains(pid))
+            {
+                if (_seenWeChatPids.Count > 64) _seenWeChatPids.Clear();
+                _seenWeChatPids.Add(pid);
+                // Re-register hooks once per new WeChat PID so our hooks remain ahead in LIFO order.
+                InstallLowLevelHooks();
+            }
+        }
+
+        private unsafe IntPtr MouseHookCallback(int nCode, IntPtr wParam, IntPtr lParam)
+        {
+            if (nCode >= 0 && _enabled && lParam != IntPtr.Zero)
+            {
+                MSLLHOOKSTRUCT* info = (MSLLHOOKSTRUCT*)lParam;
+                if ((info->flags & (LLMHF_INJECTED | LLMHF_LOWER_IL_INJECTED)) != 0)
+                {
+                    int msg = wParam.ToInt32();
+                    int btnKey = 0;
+                    bool isDown = false;
+                    bool isUp = false;
+                    bool isWheel = false;
+
+                    switch (msg)
+                    {
+                        case WM_LBUTTONDOWN: btnKey = 1; isDown = true; break;
+                        case WM_LBUTTONUP: btnKey = 1; isUp = true; break;
+                        case WM_RBUTTONDOWN: btnKey = 2; isDown = true; break;
+                        case WM_RBUTTONUP: btnKey = 2; isUp = true; break;
+                        case WM_MBUTTONDOWN: btnKey = 3; isDown = true; break;
+                        case WM_MBUTTONUP: btnKey = 3; isUp = true; break;
+                        case WM_XBUTTONDOWN:
+                            btnKey = 4 + (int)((info->mouseData >> 16) & 0xFFFF);
+                            isDown = true;
+                            break;
+                        case WM_XBUTTONUP:
+                            btnKey = 4 + (int)((info->mouseData >> 16) & 0xFFFF);
+                            isUp = true;
+                            break;
+                        case WM_MOUSEWHEEL:
+                        case WM_MOUSEHWHEEL:
+                            isWheel = true;
+                            break;
+                    }
+
+                    if (isUp)
+                    {
+                        if (_swallowedMouseButtons.Remove(btnKey))
+                        {
+                            return (IntPtr)1;
+                        }
+                    }
+                    else if (isDown)
+                    {
+                        if (IsPointOverProtectedWindow(info->pt))
+                        {
+                            _swallowedMouseButtons.Add(btnKey);
+                            Interlocked.Increment(ref _blockedCount);
+                            return (IntPtr)1;
+                        }
+                    }
+                    else if (isWheel)
+                    {
+                        if (IsPointOverProtectedWindow(info->pt))
+                        {
+                            Interlocked.Increment(ref _blockedCount);
+                            return (IntPtr)1;
+                        }
+                    }
+                }
+            }
+            return CallNextHookEx(_mouseHook, nCode, wParam, lParam);
+        }
+
+        private unsafe IntPtr KeyboardHookCallback(int nCode, IntPtr wParam, IntPtr lParam)
+        {
+            if (nCode >= 0 && _enabled && lParam != IntPtr.Zero)
+            {
+                KBDLLHOOKSTRUCT* info = (KBDLLHOOKSTRUCT*)lParam;
+                if ((info->flags & (LLKHF_INJECTED | LLKHF_LOWER_IL_INJECTED)) != 0)
+                {
+                    int msg = wParam.ToInt32();
+                    uint vk = info->vkCode;
+                    bool isUp = msg == WM_KEYUP || msg == WM_SYSKEYUP;
+                    bool isDown = msg == WM_KEYDOWN || msg == WM_SYSKEYDOWN;
+
+                    if (isUp)
+                    {
+                        if (_swallowedVks.Remove(vk))
+                        {
+                            return (IntPtr)1;
+                        }
+                    }
+                    else if (isDown)
+                    {
+                        bool allowEscape =
+                            vk == VK_LWIN ||
+                            vk == VK_RWIN ||
+                            (vk == VK_TAB && (info->flags & LLKHF_ALTDOWN) != 0);
+                        if (!allowEscape && IsForegroundProtected())
+                        {
+                            _swallowedVks.Add(vk);
+                            Interlocked.Increment(ref _blockedCount);
+                            return (IntPtr)1;
+                        }
+                    }
+                }
+            }
+            return CallNextHookEx(_kbHook, nCode, wParam, lParam);
+        }
+
+        private bool IsPointOverProtectedWindow(POINT pt)
+        {
+            IntPtr h = WindowFromPoint(pt);
+            if (h == IntPtr.Zero) return false;
+            IntPtr root = GetAncestor(h, GA_ROOT);
+            if (root == IntPtr.Zero) root = h;
+            uint pid;
+            GetWindowThreadProcessId(root, out pid);
+            return pid != 0 && IsProtectedPidFast(pid);
+        }
+
+        private bool IsForegroundProtected()
+        {
+            IntPtr fg = GetForegroundWindow();
+            if (fg == IntPtr.Zero) return false;
+            uint pid;
+            GetWindowThreadProcessId(fg, out pid);
+            return pid != 0 && IsProtectedPidFast(pid);
+        }
+
+        private bool IsProtectedPidFast(uint pid)
+        {
+            if (_extraProtectedPid != 0 && pid == _extraProtectedPid) return true;
+
+            long now = Environment.TickCount & 0x7FFFFFFFL;
+            PidCacheEntry cached;
+            if (_pidCache.TryGetValue(pid, out cached) && now <= cached.ExpiresTick && cached.ExpiresTick - now <= 10000)
+            {
+                return cached.IsProtected;
+            }
+
+            bool isWx = QueryIsWeChatPid(pid);
+            if (_pidCache.Count >= 256) _pidCache.Clear();
+            _pidCache[pid] = new PidCacheEntry
+            {
+                IsProtected = isWx,
+                ExpiresTick = now + 4000,
+            };
+            return isWx;
+        }
+
+        private static bool QueryIsWeChatPid(uint pid)
+        {
+            IntPtr hProc = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, false, pid);
+            if (hProc == IntPtr.Zero) return false;
+            try
+            {
+                var sb = new StringBuilder(512);
+                uint size = (uint)sb.Capacity;
+                if (!QueryFullProcessImageNameW(hProc, 0, sb, ref size) || size == 0)
+                {
+                    return false;
+                }
+                string name = Path.GetFileNameWithoutExtension(sb.ToString());
+                if (string.IsNullOrEmpty(name)) return false;
+                for (int i = 0; i < Program.WeChatProcessNames.Length; i++)
+                {
+                    if (string.Equals(name, Program.WeChatProcessNames[i], StringComparison.OrdinalIgnoreCase))
+                    {
+                        return true;
+                    }
+                }
+                return false;
+            }
+            catch
+            {
+                return false;
+            }
+            finally
+            {
+                CloseHandle(hProc);
+            }
+        }
+
+        public void Dispose()
+        {
+            if (_disposed) return;
+            _disposed = true;
+            if (_fgEventHook != IntPtr.Zero)
+            {
+                UnhookWinEvent(_fgEventHook);
+                _fgEventHook = IntPtr.Zero;
+            }
+            if (_mouseHook != IntPtr.Zero)
+            {
+                UnhookWindowsHookEx(_mouseHook);
+                _mouseHook = IntPtr.Zero;
+            }
+            if (_kbHook != IntPtr.Zero)
+            {
+                UnhookWindowsHookEx(_kbHook);
+                _kbHook = IntPtr.Zero;
+            }
+        }
+
+        private static void InjectClickAt(int x, int y)
+        {
+            SetCursorPos(x, y);
+            Thread.Sleep(25);
+            var inputs = new INPUT[2];
+            inputs[0].type = 0; // INPUT_MOUSE
+            inputs[0].U.mi.dwFlags = 0x0002; // MOUSEEVENTF_LEFTDOWN
+            inputs[1].type = 0;
+            inputs[1].U.mi.dwFlags = 0x0004; // MOUSEEVENTF_LEFTUP
+            SendInput(2, inputs, Marshal.SizeOf(typeof(INPUT)));
+        }
+
+        private static void InjectKeyA()
+        {
+            var inputs = new INPUT[2];
+            inputs[0].type = 1; // INPUT_KEYBOARD
+            inputs[0].U.ki.wVk = 0x41; // 'A'
+            inputs[1].type = 1;
+            inputs[1].U.ki.wVk = 0x41;
+            inputs[1].U.ki.dwFlags = 0x0002; // KEYEVENTF_KEYUP
+            SendInput(2, inputs, Marshal.SizeOf(typeof(INPUT)));
+        }
+
+        public static int RunSelfTest()
+        {
+            Application.EnableVisualStyles();
+            POINT origCursor;
+            bool hadOrigCursor = GetCursorPos(out origCursor);
+
+            int mouseDownHits = 0;
+            int keyDownHits = 0;
+            long blockedWhenOn = 0;
+            int hitsWhileGuarded = 0;
+            int hitsWhileUnguarded = 0;
+            int keyHitsWhileGuarded = 0;
+            int keyHitsWhileUnguarded = 0;
+
+            uint myPid = (uint)Process.GetCurrentProcess().Id;
+            using (var guard = new LocalWeChatInputGuard(extraProtectedPid: myPid))
+            using (var form = new Form())
+            {
+                form.Text = "BaoLinkGuardSelfTest";
+                form.StartPosition = FormStartPosition.Manual;
+                form.Location = new Point(40, 40);
+                form.Size = new Size(220, 140);
+                form.TopMost = true;
+                form.KeyPreview = true;
+                form.MouseDown += (s, e) => mouseDownHits++;
+                form.KeyDown += (s, e) => keyDownHits++;
+
+                guard.Enabled = true;
+                guard.Start();
+
+                var timer = new System.Windows.Forms.Timer { Interval = 120 };
+                int step = 0;
+                timer.Tick += (s, e) =>
+                {
+                    step++;
+                    Point center = form.PointToScreen(new Point(form.ClientSize.Width / 2, form.ClientSize.Height / 2));
+                    if (step == 1)
+                    {
+                        form.Activate();
+                    }
+                    else if (step == 2)
+                    {
+                        // Phase 1: Guard ON -> injected click & key MUST be blocked
+                        InjectClickAt(center.X, center.Y);
+                        InjectKeyA();
+                    }
+                    else if (step == 3)
+                    {
+                        hitsWhileGuarded = mouseDownHits;
+                        keyHitsWhileGuarded = keyDownHits;
+                        blockedWhenOn = guard.BlockedCount;
+                        // Phase 2: Guard OFF -> injected click & key MUST pass through
+                        guard.Enabled = false;
+                        InjectClickAt(center.X, center.Y);
+                        InjectKeyA();
+                    }
+                    else if (step == 4)
+                    {
+                        hitsWhileUnguarded = mouseDownHits - hitsWhileGuarded;
+                        keyHitsWhileUnguarded = keyDownHits - keyHitsWhileGuarded;
+                        timer.Stop();
+                        form.Close();
+                    }
+                };
+                form.Shown += (s, e) => timer.Start();
+                Application.Run(form);
+            }
+
+            if (hadOrigCursor)
+            {
+                SetCursorPos(origCursor.x, origCursor.y);
+            }
+
+            Console.WriteLine(
+                "LocalWeChatInputGuard self-test: " +
+                "blockedWhenOn=" + blockedWhenOn +
+                " hitsWhileGuarded=" + hitsWhileGuarded +
+                " keyHitsWhileGuarded=" + keyHitsWhileGuarded +
+                " hitsWhileUnguarded=" + hitsWhileUnguarded +
+                " keyHitsWhileUnguarded=" + keyHitsWhileUnguarded);
+
+            bool ok = blockedWhenOn >= 2 &&
+                hitsWhileGuarded == 0 &&
+                keyHitsWhileGuarded == 0 &&
+                hitsWhileUnguarded >= 1 &&
+                keyHitsWhileUnguarded >= 1;
+            Console.WriteLine(ok ? "SELF_TEST_GUARD_OK" : "SELF_TEST_GUARD_FAILED");
+            return ok ? 0 : 1;
+        }
+    }
+
+    // =========================================================================
+    // Offline WHQL-Signed usbip-win2 Driver Installer (Embedded ZIP Resource)
+    // =========================================================================
+
+    internal static class BaoDriverInstaller
+    {
+        private const string EmbeddedResourceName = "BaoLinkBridge.usbip2_x64.zip";
+        private const string TargetHardwareId = @"ROOT\USBIP_WIN2\UDE";
+
+        private const uint DICD_GENERATE_ID = 0x00000001;
+        private const uint SPDRP_HARDWAREID = 0x00000001;
+        private const uint DIF_REMOVE = 0x00000005;
+        private const uint DIF_REGISTERDEVICE = 0x00000019;
+        private const uint DIGCF_PRESENT = 0x00000002;
+        private const uint DIGCF_ALLCLASSES = 0x00000004;
+        private const uint INSTALLFLAG_FORCE = 0x00000001;
+
+        [StructLayout(LayoutKind.Sequential)]
+        private struct SP_DEVINFO_DATA
+        {
+            public uint cbSize;
+            public Guid ClassGuid;
+            public uint DevInst;
+            public IntPtr Reserved;
+        }
+
+        [DllImport("setupapi.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+        private static extern bool SetupDiGetINFClassW(
+            string infName, out Guid classGuid, StringBuilder className, uint classNameSize, IntPtr requiredSize);
+
+        [DllImport("setupapi.dll", SetLastError = true)]
+        private static extern IntPtr SetupDiCreateDeviceInfoList(ref Guid classGuid, IntPtr hwndParent);
+
+        [DllImport("setupapi.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+        private static extern bool SetupDiCreateDeviceInfoW(
+            IntPtr deviceInfoSet, string deviceName, ref Guid classGuid, string deviceDescription,
+            IntPtr hwndParent, uint creationFlags, ref SP_DEVINFO_DATA deviceInfoData);
+
+        [DllImport("setupapi.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+        private static extern bool SetupDiSetDeviceRegistryPropertyW(
+            IntPtr deviceInfoSet, ref SP_DEVINFO_DATA deviceInfoData, uint property,
+            byte[] propertyBuffer, uint propertyBufferSize);
+
+        [DllImport("setupapi.dll", SetLastError = true)]
+        private static extern bool SetupDiCallClassInstaller(
+            uint installFunction, IntPtr deviceInfoSet, ref SP_DEVINFO_DATA deviceInfoData);
+
+        [DllImport("setupapi.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+        private static extern IntPtr SetupDiGetClassDevsW(
+            IntPtr classGuid, string enumerator, IntPtr hwndParent, uint flags);
+
+        [DllImport("setupapi.dll", SetLastError = true)]
+        private static extern bool SetupDiEnumDeviceInfo(
+            IntPtr deviceInfoSet, uint memberIndex, ref SP_DEVINFO_DATA deviceInfoData);
+
+        [DllImport("setupapi.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+        private static extern bool SetupDiGetDeviceRegistryPropertyW(
+            IntPtr deviceInfoSet, ref SP_DEVINFO_DATA deviceInfoData, uint property,
+            out uint propertyRegDataType, byte[] propertyBuffer, uint propertyBufferSize, out uint requiredSize);
+
+        [DllImport("setupapi.dll", SetLastError = true)]
+        private static extern bool SetupDiDestroyDeviceInfoList(IntPtr deviceInfoSet);
+
+        [DllImport("newdev.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+        private static extern bool UpdateDriverForPlugAndPlayDevicesW(
+            IntPtr hwndParent, string hardwareId, string fullInfPath, uint installFlags, out bool rebootRequired);
+
+        public static bool IsDriverReady()
+        {
+            string path;
+            return BaoUsbIpVhciInterop.TryGetVhciDevicePath(out path);
+        }
+
+        public static bool HasOfflinePackage()
+        {
+            try
+            {
+                using (Stream s = OpenOfflineZipStream())
+                {
+                    return s != null;
+                }
+            }
+            catch
+            {
+                return false;
+            }
+        }
+
+        private static Stream OpenOfflineZipStream()
+        {
+            Stream res = Assembly.GetExecutingAssembly().GetManifestResourceStream(EmbeddedResourceName);
+            if (res != null) return res;
+
+            string baseDir = AppDomain.CurrentDomain.BaseDirectory;
+            string[] candidates = new[]
+            {
+                Path.Combine(baseDir, "drivers", "usbip2_x64.zip"),
+                Path.Combine(baseDir, "usbip2_x64.zip"),
+            };
+            foreach (string path in candidates)
+            {
+                if (File.Exists(path))
+                {
+                    return File.OpenRead(path);
+                }
+            }
+            return null;
+        }
+
+        public static bool IsAdministrator()
+        {
+            try
+            {
+                using (var identity = WindowsIdentity.GetCurrent())
+                {
+                    var principal = new WindowsPrincipal(identity);
+                    return principal.IsInRole(WindowsBuiltInRole.Administrator);
+                }
+            }
+            catch
+            {
+                return false;
+            }
+        }
+
+        public static void WriteResultFile(string path, bool ok, string message)
+        {
+            if (string.IsNullOrEmpty(path)) return;
+            try
+            {
+                File.WriteAllText(path, (ok ? "OK\n" : "ERR\n") + (message ?? ""), Encoding.UTF8);
+            }
+            catch
+            {
+            }
+        }
+
+        public static bool Install(out string message)
+        {
+            if (IsAdministrator())
+            {
+                return InstallElevated(out message);
+            }
+            return RunElevatedSelf("--install-driver-elevated", out message);
+        }
+
+        public static bool Uninstall(out string message)
+        {
+            if (IsAdministrator())
+            {
+                return UninstallElevated(out message);
+            }
+            return RunElevatedSelf("--uninstall-driver-elevated", out message);
+        }
+
+        private static bool RunElevatedSelf(string flag, out string message)
+        {
+            string resultFile = Path.Combine(Path.GetTempPath(), "baolink_drv_" + Guid.NewGuid().ToString("N") + ".txt");
+            try
+            {
+                var psi = new ProcessStartInfo
+                {
+                    FileName = Application.ExecutablePath,
+                    Arguments = flag + " \"" + resultFile + "\"",
+                    UseShellExecute = true,
+                    Verb = "runas",
+                };
+                using (var proc = Process.Start(psi))
+                {
+                    if (proc == null)
+                    {
+                        message = "无法启动管理员安装进程。";
+                        return false;
+                    }
+                    proc.WaitForExit();
+                    bool ok = proc.ExitCode == 0;
+                    if (File.Exists(resultFile))
+                    {
+                        string content = File.ReadAllText(resultFile, Encoding.UTF8).Trim();
+                        int nl = content.IndexOf('\n');
+                        message = nl >= 0 ? content.Substring(nl + 1).Trim() : content;
+                    }
+                    else
+                    {
+                        message = ok ? "操作已完成。" : ("操作失败，退出码: " + proc.ExitCode);
+                    }
+                    return ok;
+                }
+            }
+            catch (System.ComponentModel.Win32Exception ex)
+            {
+                message = ex.NativeErrorCode == 1223
+                    ? "已取消管理员授权，未安装驱动。"
+                    : ("请求管理员权限失败: " + ex.Message);
+                return false;
+            }
+            catch (Exception ex)
+            {
+                message = "启动安装失败: " + ex.Message;
+                return false;
+            }
+            finally
+            {
+                try { if (File.Exists(resultFile)) File.Delete(resultFile); } catch { }
+            }
+        }
+
+        public static bool InstallElevated(out string message)
+        {
+            if (!Environment.Is64BitOperatingSystem)
+            {
+                message = "当前内置离线驱动仅支持 64 位 Windows (x64)。";
+                return false;
+            }
+
+            string tempDir = Path.Combine(Path.GetTempPath(), "BaoLinkUsbIpDriver_" + Guid.NewGuid().ToString("N"));
+            try
+            {
+                Directory.CreateDirectory(tempDir);
+                using (Stream zipStream = OpenOfflineZipStream())
+                {
+                    if (zipStream == null)
+                    {
+                        message = "未找到内置离线驱动包（usbip2_x64.zip）。";
+                        return false;
+                    }
+                    using (var archive = new ZipArchive(zipStream, ZipArchiveMode.Read))
+                    {
+                        foreach (var entry in archive.Entries)
+                        {
+                            if (string.IsNullOrEmpty(entry.Name)) continue;
+                            string dest = Path.Combine(tempDir, entry.Name);
+                            using (Stream inStream = entry.Open())
+                            using (FileStream outStream = File.Create(dest))
+                            {
+                                inStream.CopyTo(outStream);
+                            }
+                        }
+                    }
+                }
+
+                string filterInf = Path.Combine(tempDir, "usbip2_filter.inf");
+                string udeInf = Path.Combine(tempDir, "usbip2_ude.inf");
+                if (!File.Exists(udeInf) || !File.Exists(filterInf))
+                {
+                    message = "离线驱动包不完整（缺少 usbip2_ude.inf 或 usbip2_filter.inf）。";
+                    return false;
+                }
+
+                string pnpOut;
+                RunPnpUtil("/add-driver \"" + filterInf + "\" /install", out pnpOut);
+                int udeStageExit = RunPnpUtil("/add-driver \"" + udeInf + "\"", out pnpOut);
+                if (udeStageExit != 0 && udeStageExit != 259 && udeStageExit != 3010)
+                {
+                    message = "导入微软签名驱动失败（pnputil 退出码 " + udeStageExit + "）：\r\n" + pnpOut;
+                    return false;
+                }
+
+                bool rebootRequired = false;
+                if (IsDriverReady())
+                {
+                    UpdateDriverForPlugAndPlayDevicesW(IntPtr.Zero, TargetHardwareId, udeInf, INSTALLFLAG_FORCE, out rebootRequired);
+                    message = rebootRequired
+                        ? "虚拟麦克风驱动（usbip-win2）已更新就绪，建议稍后重启生效。"
+                        : "虚拟麦克风驱动（usbip-win2）已安装并就绪，现在即可在局域网直控里开启麦克风。";
+                    return true;
+                }
+
+                Guid classGuid;
+                var className = new StringBuilder(64);
+                if (!SetupDiGetINFClassW(udeInf, out classGuid, className, (uint)className.Capacity, IntPtr.Zero))
+                {
+                    message = "读取 usbip2_ude.inf 设备类失败 (Win32=" + Marshal.GetLastWin32Error() + ")。";
+                    return false;
+                }
+
+                IntPtr devInfoSet = SetupDiCreateDeviceInfoList(ref classGuid, IntPtr.Zero);
+                if (devInfoSet == IntPtr.Zero || devInfoSet == new IntPtr(-1))
+                {
+                    message = "创建设备信息集失败 (Win32=" + Marshal.GetLastWin32Error() + ")。";
+                    return false;
+                }
+
+                try
+                {
+                    var devInfoData = new SP_DEVINFO_DATA();
+                    devInfoData.cbSize = (uint)Marshal.SizeOf(typeof(SP_DEVINFO_DATA));
+                    if (!SetupDiCreateDeviceInfoW(
+                        devInfoSet, className.ToString(), ref classGuid,
+                        "USBip 3.X Emulated Host Controller", IntPtr.Zero, DICD_GENERATE_ID, ref devInfoData))
+                    {
+                        message = "创建虚拟 USB 控制器节点失败 (Win32=" + Marshal.GetLastWin32Error() + ")。";
+                        return false;
+                    }
+
+                    byte[] hwidBytes = Encoding.Unicode.GetBytes(TargetHardwareId + "\0\0");
+                    if (!SetupDiSetDeviceRegistryPropertyW(
+                        devInfoSet, ref devInfoData, SPDRP_HARDWAREID, hwidBytes, (uint)hwidBytes.Length))
+                    {
+                        message = "写入虚拟 USB 硬件 ID 失败 (Win32=" + Marshal.GetLastWin32Error() + ")。";
+                        return false;
+                    }
+
+                    if (!SetupDiCallClassInstaller(DIF_REGISTERDEVICE, devInfoSet, ref devInfoData))
+                    {
+                        message = "注册虚拟 USB 控制器设备失败 (Win32=" + Marshal.GetLastWin32Error() + ")。";
+                        return false;
+                    }
+
+                    if (!UpdateDriverForPlugAndPlayDevicesW(IntPtr.Zero, TargetHardwareId, udeInf, INSTALLFLAG_FORCE, out rebootRequired))
+                    {
+                        int err = Marshal.GetLastWin32Error();
+                        SetupDiCallClassInstaller(DIF_REMOVE, devInfoSet, ref devInfoData);
+                        message = "绑定 usbip2_ude 驱动失败 (Win32=" + err + ")。";
+                        return false;
+                    }
+                }
+                finally
+                {
+                    SetupDiDestroyDeviceInfoList(devInfoSet);
+                }
+
+                for (int i = 0; i < 30; i++)
+                {
+                    if (IsDriverReady()) break;
+                    Thread.Sleep(100);
+                }
+
+                if (IsDriverReady())
+                {
+                    message = rebootRequired
+                        ? "虚拟麦克风驱动（usbip-win2）离线安装成功（系统提示可稍后重启）。"
+                        : "虚拟麦克风驱动（usbip-win2）离线安装成功！现在即可在局域网直控里一键开启麦克风。";
+                    return true;
+                }
+
+                message = "驱动文件已导入，但虚拟 USB 控制器尚未就绪，请重启电脑后再试。";
+                return false;
+            }
+            catch (Exception ex)
+            {
+                message = "离线安装驱动异常: " + ex.Message;
+                return false;
+            }
+            finally
+            {
+                try { if (Directory.Exists(tempDir)) Directory.Delete(tempDir, true); } catch { }
+            }
+        }
+
+        public static bool UninstallElevated(out string message)
+        {
+            try
+            {
+                BaoUsbIpVhciInterop.DetachBaoMic(0, 0);
+
+                int removedNodes = 0;
+                IntPtr devInfoSet = SetupDiGetClassDevsW(IntPtr.Zero, "ROOT", IntPtr.Zero, DIGCF_ALLCLASSES | DIGCF_PRESENT);
+                if (devInfoSet != IntPtr.Zero && devInfoSet != new IntPtr(-1))
+                {
+                    try
+                    {
+                        var data = new SP_DEVINFO_DATA();
+                        data.cbSize = (uint)Marshal.SizeOf(typeof(SP_DEVINFO_DATA));
+                        byte[] buf = new byte[1024];
+                        for (uint idx = 0; SetupDiEnumDeviceInfo(devInfoSet, idx, ref data); idx++)
+                        {
+                            uint regType;
+                            uint reqSize;
+                            if (!SetupDiGetDeviceRegistryPropertyW(
+                                devInfoSet, ref data, SPDRP_HARDWAREID, out regType, buf, (uint)buf.Length, out reqSize))
+                            {
+                                continue;
+                            }
+                            string hwids = Encoding.Unicode.GetString(buf, 0, (int)Math.Min((uint)buf.Length, reqSize));
+                            if (hwids.IndexOf(TargetHardwareId, StringComparison.OrdinalIgnoreCase) >= 0)
+                            {
+                                if (SetupDiCallClassInstaller(DIF_REMOVE, devInfoSet, ref data))
+                                {
+                                    removedNodes++;
+                                }
+                            }
+                        }
+                    }
+                    finally
+                    {
+                        SetupDiDestroyDeviceInfoList(devInfoSet);
+                    }
+                }
+
+                string enumOut;
+                RunPnpUtil("/enum-drivers", out enumOut);
+                var oemNames = ExtractMatchingOemInfs(enumOut);
+                foreach (string oem in oemNames)
+                {
+                    string delOut;
+                    RunPnpUtil("/delete-driver " + oem + " /uninstall /force", out delOut);
+                }
+
+                message = "已卸载虚拟麦克风驱动（移除设备节点 " + removedNodes + " 个，清理驱动包 " + oemNames.Count + " 个）。";
+                return true;
+            }
+            catch (Exception ex)
+            {
+                message = "卸载驱动异常: " + ex.Message;
+                return false;
+            }
+        }
+
+        private static List<string> ExtractMatchingOemInfs(string pnpOutput)
+        {
+            var result = new List<string>();
+            if (string.IsNullOrEmpty(pnpOutput)) return result;
+            string currentOem = null;
+            foreach (string rawLine in pnpOutput.Split(new[] { '\r', '\n' }, StringSplitOptions.RemoveEmptyEntries))
+            {
+                string line = rawLine.Trim();
+                int colon = line.IndexOf(':');
+                if (colon <= 0) continue;
+                string val = line.Substring(colon + 1).Trim();
+                if (val.StartsWith("oem", StringComparison.OrdinalIgnoreCase) &&
+                    val.EndsWith(".inf", StringComparison.OrdinalIgnoreCase))
+                {
+                    currentOem = val;
+                }
+                else if (currentOem != null &&
+                    (val.Equals("usbip2_ude.inf", StringComparison.OrdinalIgnoreCase) ||
+                     val.Equals("usbip2_filter.inf", StringComparison.OrdinalIgnoreCase)))
+                {
+                    if (!result.Contains(currentOem)) result.Add(currentOem);
+                }
+            }
+            return result;
+        }
+
+        private static int RunPnpUtil(string args, out string output)
+        {
+            output = "";
+            string pnp = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), "pnputil.exe");
+            var psi = new ProcessStartInfo
+            {
+                FileName = File.Exists(pnp) ? pnp : "pnputil.exe",
+                Arguments = args,
+                UseShellExecute = false,
+                CreateNoWindow = true,
+                RedirectStandardOutput = true,
+                RedirectStandardError = true,
+            };
+            using (var proc = Process.Start(psi))
+            {
+                if (proc == null) return -1;
+                string stdout = proc.StandardOutput.ReadToEnd();
+                string stderr = proc.StandardError.ReadToEnd();
+                proc.WaitForExit(30000);
+                output = (stdout + "\r\n" + stderr).Trim();
+                return proc.ExitCode;
+            }
         }
     }
 }

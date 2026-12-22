@@ -1,0 +1,19 @@
+usbip-win2 Virtual USB Driver Bundle (x64)
+==========================================
+
+Included driver files (`usbip2_x64.zip`):
+- usbip2_ude.inf / usbip2_ude.sys / usbip2_ude.cat
+- usbip2_filter.inf / usbip2_filter.sys / usbip2_filter.cat
+
+Upstream project:
+  https://github.com/vadimgrn/usbip-win2
+  Copyright (c) 2022-2026 Vadym Hrynchyshyn <vadimgrn@gmail.com>
+
+License:
+  GNU General Public License v3.0 (GPL-3.0)
+  See the repository root LICENSE file or https://www.gnu.org/licenses/gpl-3.0.txt
+
+Signature:
+  Untouched Microsoft WHQL-signed driver package (`Microsoft Windows Hardware Compatibility Publisher`).
+  Embedded offline inside `BaoLinkBridge.exe` so Windows hosts can install the virtual USB host controller
+  driver offline with a single click for BaoLink's optional LAN virtual microphone passthrough.
