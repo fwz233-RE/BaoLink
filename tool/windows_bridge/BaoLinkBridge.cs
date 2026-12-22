@@ -3208,6 +3208,10 @@ namespace BaoWeChatBoundsSync
     {
         private const int WH_KEYBOARD_LL = 13;
         private const int WH_MOUSE_LL = 14;
+        // Official BaoCode (`bao_screen`) tags every SendInput event with 0x42414F31 ("BAO1").
+        // Filtering strictly by this tag ensures other remote desktop apps (e.g. UU Remote /
+        // GameViewer, ToDesk, RDP) and IMEs are NEVER blocked on WeChat.
+        private const ulong BaoInjectExtraInfo = 0x42414F31UL;
         private const uint LLMHF_INJECTED = 0x00000001;
         private const uint LLMHF_LOWER_IL_INJECTED = 0x00000002;
         private const uint LLKHF_LOWER_IL_INJECTED = 0x00000002;
@@ -3447,12 +3451,19 @@ namespace BaoWeChatBoundsSync
             }
         }
 
+        private static bool IsBaoCodeInjected(IntPtr dwExtraInfo, uint flags, uint injectedMask)
+        {
+            if ((flags & injectedMask) == 0) return false;
+            ulong extra = unchecked((ulong)dwExtraInfo.ToInt64()) & 0xFFFFFFFFUL;
+            return extra == BaoInjectExtraInfo;
+        }
+
         private unsafe IntPtr MouseHookCallback(int nCode, IntPtr wParam, IntPtr lParam)
         {
             if (nCode >= 0 && _enabled && lParam != IntPtr.Zero)
             {
                 MSLLHOOKSTRUCT* info = (MSLLHOOKSTRUCT*)lParam;
-                if ((info->flags & (LLMHF_INJECTED | LLMHF_LOWER_IL_INJECTED)) != 0)
+                if (IsBaoCodeInjected(info->dwExtraInfo, info->flags, LLMHF_INJECTED | LLMHF_LOWER_IL_INJECTED))
                 {
                     int msg = wParam.ToInt32();
                     int btnKey = 0;
@@ -3516,7 +3527,7 @@ namespace BaoWeChatBoundsSync
             if (nCode >= 0 && _enabled && lParam != IntPtr.Zero)
             {
                 KBDLLHOOKSTRUCT* info = (KBDLLHOOKSTRUCT*)lParam;
-                if ((info->flags & (LLKHF_INJECTED | LLKHF_LOWER_IL_INJECTED)) != 0)
+                if (IsBaoCodeInjected(info->dwExtraInfo, info->flags, LLKHF_INJECTED | LLKHF_LOWER_IL_INJECTED))
                 {
                     int msg = wParam.ToInt32();
                     uint vk = info->vkCode;
@@ -3643,26 +3654,30 @@ namespace BaoWeChatBoundsSync
             }
         }
 
-        private static void InjectClickAt(int x, int y)
+        private static void InjectClickAt(int x, int y, ulong extraInfo)
         {
             SetCursorPos(x, y);
             Thread.Sleep(25);
             var inputs = new INPUT[2];
             inputs[0].type = 0; // INPUT_MOUSE
             inputs[0].U.mi.dwFlags = 0x0002; // MOUSEEVENTF_LEFTDOWN
+            inputs[0].U.mi.dwExtraInfo = new IntPtr(unchecked((long)extraInfo));
             inputs[1].type = 0;
             inputs[1].U.mi.dwFlags = 0x0004; // MOUSEEVENTF_LEFTUP
+            inputs[1].U.mi.dwExtraInfo = new IntPtr(unchecked((long)extraInfo));
             SendInput(2, inputs, Marshal.SizeOf(typeof(INPUT)));
         }
 
-        private static void InjectKeyA()
+        private static void InjectKeyA(ulong extraInfo)
         {
             var inputs = new INPUT[2];
             inputs[0].type = 1; // INPUT_KEYBOARD
             inputs[0].U.ki.wVk = 0x41; // 'A'
+            inputs[0].U.ki.dwExtraInfo = new IntPtr(unchecked((long)extraInfo));
             inputs[1].type = 1;
             inputs[1].U.ki.wVk = 0x41;
             inputs[1].U.ki.dwFlags = 0x0002; // KEYEVENTF_KEYUP
+            inputs[1].U.ki.dwExtraInfo = new IntPtr(unchecked((long)extraInfo));
             SendInput(2, inputs, Marshal.SizeOf(typeof(INPUT)));
         }
 
@@ -3675,10 +3690,12 @@ namespace BaoWeChatBoundsSync
             int mouseDownHits = 0;
             int keyDownHits = 0;
             long blockedWhenOn = 0;
-            int hitsWhileGuarded = 0;
-            int hitsWhileUnguarded = 0;
-            int keyHitsWhileGuarded = 0;
-            int keyHitsWhileUnguarded = 0;
+            int hitsBaoGuarded = 0;
+            int keyHitsBaoGuarded = 0;
+            int hitsOtherRemote = 0;
+            int keyHitsOtherRemote = 0;
+            int hitsBaoUnguarded = 0;
+            int keyHitsBaoUnguarded = 0;
 
             uint myPid = (uint)Process.GetCurrentProcess().Id;
             using (var guard = new LocalWeChatInputGuard(extraProtectedPid: myPid))
@@ -3708,24 +3725,32 @@ namespace BaoWeChatBoundsSync
                     }
                     else if (step == 2)
                     {
-                        // Phase 1: Guard ON -> injected click & key MUST be blocked
-                        InjectClickAt(center.X, center.Y);
-                        InjectKeyA();
+                        // Phase 1: Guard ON + BaoCode tag ("BAO1") -> MUST be blocked
+                        InjectClickAt(center.X, center.Y, BaoInjectExtraInfo);
+                        InjectKeyA(BaoInjectExtraInfo);
                     }
                     else if (step == 3)
                     {
-                        hitsWhileGuarded = mouseDownHits;
-                        keyHitsWhileGuarded = keyDownHits;
+                        hitsBaoGuarded = mouseDownHits;
+                        keyHitsBaoGuarded = keyDownHits;
                         blockedWhenOn = guard.BlockedCount;
-                        // Phase 2: Guard OFF -> injected click & key MUST pass through
-                        guard.Enabled = false;
-                        InjectClickAt(center.X, center.Y);
-                        InjectKeyA();
+                        // Phase 2: Guard ON + non-BaoCode tag (e.g. UU Remote / GameViewer) -> MUST pass through!
+                        InjectClickAt(center.X, center.Y, 0);
+                        InjectKeyA(0);
                     }
                     else if (step == 4)
                     {
-                        hitsWhileUnguarded = mouseDownHits - hitsWhileGuarded;
-                        keyHitsWhileUnguarded = keyDownHits - keyHitsWhileGuarded;
+                        hitsOtherRemote = mouseDownHits - hitsBaoGuarded;
+                        keyHitsOtherRemote = keyDownHits - keyHitsBaoGuarded;
+                        // Phase 3: Guard OFF + BaoCode tag -> MUST pass through
+                        guard.Enabled = false;
+                        InjectClickAt(center.X, center.Y, BaoInjectExtraInfo);
+                        InjectKeyA(BaoInjectExtraInfo);
+                    }
+                    else if (step == 5)
+                    {
+                        hitsBaoUnguarded = mouseDownHits - hitsBaoGuarded - hitsOtherRemote;
+                        keyHitsBaoUnguarded = keyDownHits - keyHitsBaoGuarded - keyHitsOtherRemote;
                         timer.Stop();
                         form.Close();
                     }
@@ -3742,16 +3767,20 @@ namespace BaoWeChatBoundsSync
             Console.WriteLine(
                 "LocalWeChatInputGuard self-test: " +
                 "blockedWhenOn=" + blockedWhenOn +
-                " hitsWhileGuarded=" + hitsWhileGuarded +
-                " keyHitsWhileGuarded=" + keyHitsWhileGuarded +
-                " hitsWhileUnguarded=" + hitsWhileUnguarded +
-                " keyHitsWhileUnguarded=" + keyHitsWhileUnguarded);
+                " hitsBaoGuarded=" + hitsBaoGuarded +
+                " keyHitsBaoGuarded=" + keyHitsBaoGuarded +
+                " hitsOtherRemote=" + hitsOtherRemote +
+                " keyHitsOtherRemote=" + keyHitsOtherRemote +
+                " hitsBaoUnguarded=" + hitsBaoUnguarded +
+                " keyHitsBaoUnguarded=" + keyHitsBaoUnguarded);
 
             bool ok = blockedWhenOn >= 2 &&
-                hitsWhileGuarded == 0 &&
-                keyHitsWhileGuarded == 0 &&
-                hitsWhileUnguarded >= 1 &&
-                keyHitsWhileUnguarded >= 1;
+                hitsBaoGuarded == 0 &&
+                keyHitsBaoGuarded == 0 &&
+                hitsOtherRemote >= 1 &&
+                keyHitsOtherRemote >= 1 &&
+                hitsBaoUnguarded >= 1 &&
+                keyHitsBaoUnguarded >= 1;
             Console.WriteLine(ok ? "SELF_TEST_GUARD_OK" : "SELF_TEST_GUARD_FAILED");
             return ok ? 0 : 1;
         }
