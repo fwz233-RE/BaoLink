@@ -1300,6 +1300,51 @@ class LinkAgentKernel
     }
   }
 
+  /// Max single file size allowed when uploading local client files to the
+  /// remote host (`LinkMethods.uploadPieces`), preventing OOM on the host
+  /// process if a huge disk image / archive is dropped accidentally.
+  static const int maxClientUploadFileBytes = 100 * 1024 * 1024;
+
+  /// Max total batch size allowed in a single drop / upload operation.
+  static const int maxClientUploadTotalBytes = 200 * 1024 * 1024;
+
+  static String _formatUploadBytes(int bytes) {
+    if (bytes >= 1024 * 1024 * 1024) {
+      return '${(bytes / (1024 * 1024 * 1024)).toStringAsFixed(2)} GB';
+    }
+    if (bytes >= 1024 * 1024) {
+      return '${(bytes / (1024 * 1024)).toStringAsFixed(1)} MB';
+    }
+    if (bytes >= 1024) {
+      return '${(bytes / 1024).toStringAsFixed(1)} KB';
+    }
+    return '$bytes B';
+  }
+
+  /// Pre-flight size check before sending any bytes to the controlled host.
+  static void validateClientUploadSizes(
+    List<({String name, int size})> files, {
+    int maxFileBytes = maxClientUploadFileBytes,
+    int maxTotalBytes = maxClientUploadTotalBytes,
+  }) {
+    var total = 0;
+    for (final entry in files) {
+      if (entry.size > maxFileBytes) {
+        throw StateError(
+          '文件「${entry.name}」过大（${_formatUploadBytes(entry.size)}，单文件上限 '
+          '${_formatUploadBytes(maxFileBytes)}），已阻止上传以防被控端内存溢出',
+        );
+      }
+      total += entry.size;
+      if (total > maxTotalBytes) {
+        throw StateError(
+          '本次上传总大小过大（已超 ${_formatUploadBytes(maxTotalBytes)} 上限），'
+          '已阻止上传以防被控端内存溢出',
+        );
+      }
+    }
+  }
+
   @override
   Future<List<List<String>>> uploadClientFiles(
     List<({String path, bool directory})> items, {
@@ -1346,6 +1391,18 @@ class LinkAgentKernel
         totalFiles += 1;
       }
     }
+
+    final sizedEntries = <({String name, int size})>[];
+    for (final group in expanded) {
+      for (final file in group) {
+        checkCancelled();
+        sizedEntries.add((
+          name: p.basename(file.path),
+          size: await file.length(),
+        ));
+      }
+    }
+    validateClientUploadSizes(sizedEntries);
 
     onProgress?.call(0, totalFiles);
     var doneFiles = 0;

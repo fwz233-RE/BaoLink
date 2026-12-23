@@ -978,6 +978,48 @@ void main() {
     },
   );
 
+  test('validateClientUploadSizes blocks oversized files and batches before upload', () {
+    // Normal files pass cleanly.
+    expect(
+      () => LinkAgentKernel.validateClientUploadSizes(const [
+        (name: 'README.txt', size: 4096),
+        (name: 'archive.zip', size: 40 * 1024 * 1024),
+      ]),
+      returnsNormally,
+    );
+
+    // Single file > 100 MB (e.g. 4.5 GB image) is blocked immediately.
+    expect(
+      () => LinkAgentKernel.validateClientUploadSizes(const [
+        (name: 'FIRST-LOGIN.txt', size: 277),
+        (name: 'userdata-linux.img', size: 4500 * 1024 * 1024),
+      ]),
+      throwsA(
+        isA<StateError>().having(
+          (e) => e.message,
+          'message',
+          allOf(contains('userdata-linux.img'), contains('已阻止上传')),
+        ),
+      ),
+    );
+
+    // Multiple files each <= 100 MB but total > 200 MB are also blocked.
+    expect(
+      () => LinkAgentKernel.validateClientUploadSizes(const [
+        (name: 'part1.bin', size: 80 * 1024 * 1024),
+        (name: 'part2.bin', size: 80 * 1024 * 1024),
+        (name: 'part3.bin', size: 80 * 1024 * 1024),
+      ]),
+      throwsA(
+        isA<StateError>().having(
+          (e) => e.message,
+          'message',
+          contains('总大小过大'),
+        ),
+      ),
+    );
+  });
+
   test('reconcileRemoteGoal clears stale host goal and tracks newer /goal after model switch', () {
     final t0 = DateTime(2026, 12, 20, 19, 20, 13);
     final t1 = DateTime(2026, 12, 20, 19, 57, 10);
