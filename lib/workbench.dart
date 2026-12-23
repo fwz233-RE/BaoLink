@@ -2236,7 +2236,8 @@ class _WorkbenchState extends State<Workbench> implements WindowDelegate {
     if (event is KeyDownEvent) _noteTyping();
     if (event is KeyUpEvent ||
         _showsIde ||
-        LinkClientController.current?.mainMode == BaoLinkMainMode.remoteScreen ||
+        (LinkClientController.current?.mainMode == BaoLinkMainMode.remoteScreen &&
+            (LinkClientController.current?.canUseRemoteScreen ?? false)) ||
         KeyChord.fromEvent(event) == null ||
         !mounted ||
         !_hasKeyboard) {
@@ -3224,7 +3225,8 @@ class _WorkbenchState extends State<Workbench> implements WindowDelegate {
                                   return Stack(
                                     fit: StackFit.expand,
                                     children: [
-                                      linkCtrl.mainMode == BaoLinkMainMode.remoteScreen
+                                      (linkCtrl.mainMode == BaoLinkMainMode.remoteScreen &&
+                                              linkCtrl.canUseRemoteScreen)
                                           ? LinkScreenView(controller: linkCtrl)
                                           : _buildContent(narrow),
                                       if (linkCtrl.pairingModalOpen ||

@@ -1,3 +1,4 @@
+import 'dart:io';
 import 'dart:convert';
 
 import 'package:bao_link/bao_link.dart';
@@ -245,12 +246,38 @@ void main() {
       expect(isLanAddress('[fd12::1]:47100'), isTrue);
       expect(isLanAddress('[fe80::1]:47100'), isTrue);
 
+      expect(isLanAddress('[::ffff:192.168.1.3]:47100'), isTrue);
+      expect(isLanAddress('[fe80::1%wlp3s0]:47100'), isTrue);
+
       expect(isLanAddress('203.0.113.7:47100'), isFalse);
       expect(isLanAddress('[2001:db8::7]:47100'), isFalse);
       expect(isLanAddress('10.home.ddns.net:47100'), isFalse);
       expect(isLanAddress('192.168.foo.bar:47100'), isFalse);
       expect(isLanAddress('10.300.0.1:47100'), isFalse);
       expect(isLanAddress('[::1'), isFalse);
+
+      final localWifiAddrs = [
+        InternetAddress('192.168.1.13'),
+        InternetAddress('2001:db8:1234:5678:d732:108f:7214:28d2'),
+      ];
+      expect(
+        isSameLocalSubnetAddress(
+          '[2001:db8:1234:5678:a1e2:e20:5a11:4033]:47100',
+          localWifiAddrs,
+        ),
+        isTrue,
+      );
+      expect(
+        isSameLocalSubnetAddress(
+          '[2001:db8:9999:8888::9]:47100',
+          localWifiAddrs,
+        ),
+        isFalse,
+      );
+      expect(
+        isSameLocalSubnetAddress('203.0.113.82:21923', localWifiAddrs),
+        isFalse,
+      );
     },
   );
 

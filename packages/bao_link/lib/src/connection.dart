@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io';
 import 'dart:typed_data';
 
 /// The connection or stream ended: closed by either end, reset, or lost.
@@ -97,16 +98,30 @@ class LinkPath {
 
 /// Whether [address] (`ip:port`, `[ip6]:port`) is on a private network:
 /// a path to it is [LinkPathKind.lan], not one punched across the internet.
-bool isLanAddress(String address) {
-  var host = address;
+String? _extractSocketHost(String address) {
+  var host = address.trim();
+  if (host.isEmpty) return null;
   if (host.startsWith('[')) {
     final end = host.indexOf(']');
-    if (end <= 1) return false;
+    if (end <= 1) return null;
     host = host.substring(1, end);
   } else if (host.contains(':') && host.indexOf(':') == host.lastIndexOf(':')) {
     host = host.substring(0, host.indexOf(':'));
   }
+  final pct = host.indexOf('%');
+  if (pct > 0) {
+    host = host.substring(0, pct);
+  }
   host = host.toLowerCase();
+  if (host.startsWith('::ffff:') && host.contains('.')) {
+    host = host.substring(7);
+  }
+  return host.isEmpty ? null : host;
+}
+
+bool isLanAddress(String address) {
+  final host = _extractSocketHost(address);
+  if (host == null) return false;
   if (host.contains(':')) {
     // Loopback, unique local (fc00::/7), link-local (fe80::/10).
     return host == '::1' ||
@@ -128,6 +143,58 @@ bool isLanAddress(String address) {
       (parts[0] == 169 && parts[1] == 254) ||
       // Carrier-grade NAT's: a phone on a hotspot from the same machine.
       (parts[0] == 100 && parts[1] >= 64 && parts[1] < 128);
+}
+
+/// Whether [address] (`ip:port` or `[ip6]:port`) belongs to the exact same
+/// local broadcast subnet (`/24` for IPv4, `/64` for global IPv6) as any
+/// active non-loopback address in [localAddresses].
+///
+/// This catches same-Wi-Fi connections where dual-stack routers assign public
+/// IPv6 `/64` SLAAC/DHCPv6 addresses (e.g. `2408:...`, `240e:...`, `2409:...`)
+/// to devices on the same home Wi-Fi LAN.
+bool isSameLocalSubnetAddress(
+  String address,
+  Iterable<InternetAddress> localAddresses,
+) {
+  final host = _extractSocketHost(address);
+  if (host == null) return false;
+  final peerIp = InternetAddress.tryParse(host);
+  if (peerIp == null || peerIp.isLoopback) return false;
+  final peerBytes = peerIp.rawAddress;
+  if (peerIp.type == InternetAddressType.IPv6 && peerBytes.length == 16) {
+    if (peerIp.isLinkLocal) return true;
+    for (final local in localAddresses) {
+      if (local.type != InternetAddressType.IPv6 ||
+          local.isLoopback ||
+          local.isLinkLocal) {
+        continue;
+      }
+      final lb = local.rawAddress;
+      if (lb.length != 16) continue;
+      var same64 = true;
+      for (var i = 0; i < 8; i++) {
+        if (peerBytes[i] != lb[i]) {
+          same64 = false;
+          break;
+        }
+      }
+      if (same64) return true;
+    }
+    return false;
+  }
+  if (peerIp.type == InternetAddressType.IPv4 && peerBytes.length == 4) {
+    for (final local in localAddresses) {
+      if (local.type != InternetAddressType.IPv4 || local.isLoopback) continue;
+      final lb = local.rawAddress;
+      if (lb.length != 4) continue;
+      if (peerBytes[0] == lb[0] &&
+          peerBytes[1] == lb[1] &&
+          peerBytes[2] == lb[2]) {
+        return true;
+      }
+    }
+  }
+  return false;
 }
 
 /// An authenticated connection to the other end: [remote] is its key, which

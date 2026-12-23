@@ -295,6 +295,29 @@ void main() {
     expect(scrollEv.dx, closeTo(0.5, 0.01));
     expect(scrollEv.dy, closeTo(-1.0, 0.01));
 
+    // 4b. Touchpad two-finger scroll (PointerPanZoomStart / Update / End).
+    fakeHost.injected.clear();
+    final trackpad = TestPointer(11, gestures.PointerDeviceKind.trackpad);
+    await tester.sendEventToBinding(trackpad.panZoomStart(texCenter));
+    await tester.sendEventToBinding(
+      trackpad.panZoomUpdate(texCenter, pan: const Offset(-30, -60)),
+    );
+    await tester.sendEventToBinding(
+      trackpad.panZoomUpdate(texCenter, pan: const Offset(-30, -45)),
+    );
+    await tester.sendEventToBinding(
+      trackpad.panZoomUpdate(texCenter, pan: const Offset(-30, -30)),
+    );
+    await tester.sendEventToBinding(trackpad.panZoomEnd());
+    await tester.pump(const Duration(milliseconds: 30));
+    final panScrolls = fakeHost.injected.whereType<PointerScrollEvent>().toList();
+    expect(panScrolls.length, 3);
+    expect(panScrolls[0].displayId, 2);
+    expect(panScrolls[0].dx, closeTo(0.5, 0.01));
+    expect(panScrolls[0].dy, closeTo(-1.0, 0.01));
+    expect(panScrolls[1].dy, closeTo(0.25, 0.01));
+    expect(panScrolls[2].dy, closeTo(0.25, 0.01));
+
     // 5. Bottom text input bar is removed and top toolbar renders 3 textless icon-only toggles.
     expect(find.byType(TextField), findsNothing);
     expect(find.text('键鼠直控: 开'), findsNothing);
@@ -971,10 +994,111 @@ void main() {
       expect(fakeMic.started, isFalse);
 
       await tester.pumpWidget(const SizedBox.shrink());
-      await tester.pump(const Duration(seconds: 3));
-      await serverSub.cancel();
-      await clientPeer.close();
-      await serverPeer?.close();
+      controller.dispose();
+      screenHostService.dispose();
+      unawaited(clientPeer.close());
+      unawaited(serverPeer?.close() ?? Future.value());
+      unawaited(serverSub.cancel());
+      unawaited(clientNode.close());
+      unawaited(hostNode.close());
+      await tester.pump(const Duration(seconds: 2));
+    },
+  );
+
+  testWidgets(
+    'LinkConnectionBar restricts Remote Screen to same Wi-Fi and plays failed-jump bounce-back pill animation when remote',
+    (tester) async {
+      final net = MemoryLinkNetwork();
+      final clientNode = net.node('bounce-client');
+      final hostNode = net.node('bounce-host');
+      final serverSub = hostNode.incoming.listen((conn) async {
+        await LinkPeer.accept(conn);
+      });
+      LinkPeer? connectedClient;
+      unawaited(() async {
+        final c = await clientNode.connect(const LinkAddress('bounce-host'));
+        connectedClient = await LinkPeer.connect(c);
+      }());
+      await tester.pump(const Duration(milliseconds: 50));
+
+      // 1. Remote relay connection: Remote Screen is blocked and pill jumps & bounces back.
+      final relayCtrl = _HeaderTestController(
+        connectedClient!,
+        testPath: const LinkPath(
+          LinkPathKind.relay,
+          rtt: Duration(milliseconds: 42),
+        ),
+      );
+      expect(relayCtrl.canUseRemoteScreen, isFalse);
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: LinkConnectionBar(controller: relayCtrl),
+          ),
+        ),
+      );
+      await tester.pump();
+
+      double currentPillProgress() => RenderSlidingPillTrackAccess.pillProgressOf(
+        tester.renderObject(find.byKey(const Key('baolink_mode_pill_track'))),
+      )!;
+
+      expect(currentPillProgress(), closeTo(0.0, 0.001));
+      expect(relayCtrl.mainMode, BaoLinkMainMode.workbench);
+
+      // Tap "远程屏幕直控" while remote -> pill leaps halfway right, fails, recoils left, settles at 0.
+      await tester.tap(find.byKey(const Key('baolink_tab_remote_screen')));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 130));
+      final peakJump = currentPillProgress();
+      expect(peakJump, greaterThan(0.35));
+      expect(peakJump, lessThan(0.65));
+      expect(relayCtrl.mainMode, BaoLinkMainMode.workbench);
+
+      // Mid-rebound cushion overshoot (< 0).
+      await tester.pump(const Duration(milliseconds: 175));
+      expect(currentPillProgress(), lessThan(-0.01));
+      expect(relayCtrl.mainMode, BaoLinkMainMode.workbench);
+
+      // Settles cleanly back at 0.0 ("工作台").
+      await tester.pump(const Duration(milliseconds: 250));
+      expect(currentPillProgress(), closeTo(0.0, 0.002));
+      expect(relayCtrl.mainMode, BaoLinkMainMode.workbench);
+
+      // 2. Same Wi-Fi (LinkPathKind.lan): Remote Screen switches smoothly to 1.0.
+      final lanCtrl = _HeaderTestController(
+        connectedClient!,
+        testPath: const LinkPath(
+          LinkPathKind.lan,
+          rtt: Duration(milliseconds: 2),
+        ),
+      );
+      expect(lanCtrl.canUseRemoteScreen, isTrue);
+
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: LinkConnectionBar(controller: lanCtrl),
+          ),
+        ),
+      );
+      await tester.pump();
+
+      await tester.tap(find.byKey(const Key('baolink_tab_remote_screen')));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 260));
+      expect(lanCtrl.mainMode, BaoLinkMainMode.remoteScreen);
+      expect(currentPillProgress(), closeTo(1.0, 0.01));
+
+      await tester.pumpWidget(const SizedBox.shrink());
+      relayCtrl.dispose();
+      lanCtrl.dispose();
+      unawaited(connectedClient!.close());
+      unawaited(serverSub.cancel());
+      unawaited(clientNode.close());
+      unawaited(hostNode.close());
+      await tester.pump(const Duration(milliseconds: 50));
     },
   );
 

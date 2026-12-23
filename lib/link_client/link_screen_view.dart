@@ -6,6 +6,8 @@ import 'package:bao_link/bao_link.dart';
 import 'package:bao_screen/bao_screen.dart';
 import 'package:flutter/gestures.dart' as gestures;
 import 'package:flutter/material.dart';
+import 'package:flutter/physics.dart';
+import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart';
 
 import '../theme/app_theme.dart';
@@ -198,7 +200,7 @@ class LinkScreenView extends StatefulWidget {
 }
 
 class _LinkScreenViewState extends State<LinkScreenView>
-    with WidgetsBindingObserver {
+    with WidgetsBindingObserver, TickerProviderStateMixin {
   final FocusNode _stageFocus = FocusNode(debugLabel: 'BaoLinkScreenStage');
 
   BaoScreenViewer? _viewer;
@@ -227,6 +229,21 @@ class _LinkScreenViewState extends State<LinkScreenView>
   final Set<int> _swallowedWeChatPointers = {};
   final Set<int> _heldHidKeys = {};
   final Set<int> _swallowedKeyUps = {};
+
+  static const double _kTrackpadPixelsPerNotch = 60.0;
+  double _trackpadWheelCarryX = 0.0;
+  double _trackpadWheelCarryY = 0.0;
+  double _wheelSignalCarryX = 0.0;
+  double _wheelSignalCarryY = 0.0;
+  bool _swallowedWeChatPanZoom = false;
+  gestures.VelocityTracker? _panVelocityTracker;
+  Duration? _lastPanMoveTimestamp;
+  int _flingDisplayId = 0;
+  Ticker? _trackpadFlingTicker;
+  FrictionSimulation? _flingSimX;
+  FrictionSimulation? _flingSimY;
+  double _flingLastX = 0.0;
+  double _flingLastY = 0.0;
 
   bool _wechatGuardEnabled = true;
   WeChatGuardSnapshot? _wechatSnapshot;
@@ -572,6 +589,7 @@ class _LinkScreenViewState extends State<LinkScreenView>
 
   void _onStageFocusChanged() {
     if (!_stageFocus.hasFocus) {
+      _stopTrackpadFling();
       _releaseAllHeldKeys();
       unawaited(_syncRemoteToLocalClipboard());
     } else {
@@ -860,7 +878,116 @@ class _LinkScreenViewState extends State<LinkScreenView>
     return mods;
   }
 
+  void _stopTrackpadFling() {
+    _flingSimX = null;
+    _flingSimY = null;
+    _panVelocityTracker = null;
+    final ticker = _trackpadFlingTicker;
+    if (ticker != null && ticker.isActive) {
+      ticker.stop();
+    }
+  }
+
+  void _emitTrackpadPanDelta(int displayId, Offset panDelta) {
+    if (!_controlEnabled || panDelta == Offset.zero) return;
+    // In Flutter's PointerPanZoomUpdateEvent, panDelta reflects finger/content
+    // translation (with natural scrolling already factored in by libinput/GTK).
+    // Win32 MOUSEEVENTF_WHEEL expects negative dy to scroll down and
+    // MOUSEEVENTF_HWHEEL expects positive dx to scroll right.
+    final rawUnitsX =
+        (-panDelta.dx / _kTrackpadPixelsPerNotch) * 120.0 +
+        _trackpadWheelCarryX;
+    final rawUnitsY =
+        (panDelta.dy / _kTrackpadPixelsPerNotch) * 120.0 +
+        _trackpadWheelCarryY;
+    final wholeX = rawUnitsX.round();
+    final wholeY = rawUnitsY.round();
+    _trackpadWheelCarryX = rawUnitsX - wholeX;
+    _trackpadWheelCarryY = rawUnitsY - wholeY;
+    if (wholeX == 0 && wholeY == 0) return;
+    _coalescer?.add(
+      PointerScrollEvent(
+        displayId: displayId,
+        dx: wholeX / 120.0,
+        dy: wholeY / 120.0,
+      ),
+    );
+  }
+
+  void _startTrackpadFlingIfNeeded(int displayId, Duration endTimestamp) {
+    final tracker = _panVelocityTracker;
+    _panVelocityTracker = null;
+    if (tracker == null || !_controlEnabled || _swallowedWeChatPanZoom) return;
+    final lastMove = _lastPanMoveTimestamp;
+    if (lastMove != null &&
+        (endTimestamp - lastMove) > const Duration(milliseconds: 90)) {
+      return;
+    }
+    final estimate = tracker.getVelocityEstimate();
+    if (estimate == null) return;
+    final speed = estimate.pixelsPerSecond;
+    final moved = estimate.offset;
+
+    FrictionSimulation? buildAxis(double v, double dist) {
+      if (v.abs() < 220.0 || dist.abs() < 18.0) return null;
+      final clamped = v.clamp(-4200.0, 4200.0);
+      return FrictionSimulation(0.025, 0.0, clamped);
+    }
+
+    final simX = buildAxis(speed.dx, moved.dx);
+    final simY = buildAxis(speed.dy, moved.dy);
+    if (simX == null && simY == null) return;
+
+    _flingDisplayId = displayId;
+    _flingSimX = simX;
+    _flingSimY = simY;
+    _flingLastX = 0.0;
+    _flingLastY = 0.0;
+    final ticker = _trackpadFlingTicker ??= createTicker(_onTrackpadFlingTick);
+    if (ticker.isActive) ticker.stop();
+    ticker.start();
+  }
+
+  void _onTrackpadFlingTick(Duration elapsed) {
+    if (!_controlEnabled || !mounted) {
+      _stopTrackpadFling();
+      return;
+    }
+    final t = elapsed.inMicroseconds / Duration.microsecondsPerSecond;
+    var dx = 0.0;
+    var dy = 0.0;
+    final sx = _flingSimX;
+    if (sx != null) {
+      final cur = sx.x(t);
+      dx = cur - _flingLastX;
+      _flingLastX = cur;
+      if (sx.isDone(t) || sx.dx(t).abs() < 24.0) {
+        _flingSimX = null;
+      }
+    }
+    final sy = _flingSimY;
+    if (sy != null) {
+      final cur = sy.x(t);
+      dy = cur - _flingLastY;
+      _flingLastY = cur;
+      if (sy.isDone(t) || sy.dx(t).abs() < 24.0) {
+        _flingSimY = null;
+      }
+    }
+    if (dx != 0.0 || dy != 0.0) {
+      _emitTrackpadPanDelta(_flingDisplayId, Offset(dx, dy));
+    }
+    if (_flingSimX == null && _flingSimY == null) {
+      _stopTrackpadFling();
+    }
+  }
+
   KeyEventResult _onKeyEvent(FocusNode node, KeyEvent event) {
+    // Cancel any inertial trackpad scroll immediately on key press so
+    // pressing Ctrl/Alt after flicking never triggers accidental remote zoom.
+    if (event is KeyDownEvent) {
+      _stopTrackpadFling();
+    }
     if (!_controlEnabled) {
       return KeyEventResult.ignored;
     }
@@ -1399,6 +1526,7 @@ class _LinkScreenViewState extends State<LinkScreenView>
   Future<void> _closeChannel() async {
     _idrWatchdog?.cancel();
     _idrWatchdog = null;
+    _stopTrackpadFling();
     _cancelClipboardTimers();
     _releaseAllHeldKeys();
     _swallowedKeyUps.clear();
@@ -1424,6 +1552,9 @@ class _LinkScreenViewState extends State<LinkScreenView>
     _wechatHighlightTimer?.cancel();
     unawaited(_stopMicStream(notifyUi: false));
     unawaited(_stopWeChatBoundsServer());
+    _stopTrackpadFling();
+    _trackpadFlingTicker?.dispose();
+    _trackpadFlingTicker = null;
     _releaseAllHeldKeys();
     _swallowedKeyUps.clear();
     _swallowedWeChatPointers.clear();
@@ -1745,6 +1876,9 @@ class _LinkScreenViewState extends State<LinkScreenView>
               child: Listener(
                 behavior: HitTestBehavior.opaque,
               onPointerHover: (e) {
+                if (e.delta != Offset.zero) {
+                  _stopTrackpadFling();
+                }
                 final (nx, ny) = norm(e.localPosition);
                 _coalescer?.add(
                   PointerMoveAbsEvent(
@@ -1755,6 +1889,7 @@ class _LinkScreenViewState extends State<LinkScreenView>
                 );
               },
               onPointerMove: (e) {
+                _stopTrackpadFling();
                 final (nx, ny) = norm(e.localPosition);
                 _coalescer?.add(
                   PointerMoveAbsEvent(
@@ -1765,6 +1900,7 @@ class _LinkScreenViewState extends State<LinkScreenView>
                 );
               },
               onPointerDown: (e) {
+                _stopTrackpadFling();
                 _stageFocus.requestFocus();
                 final (nx, ny) = norm(e.localPosition);
                 if (_controlEnabled) {
@@ -1830,8 +1966,64 @@ class _LinkScreenViewState extends State<LinkScreenView>
                   ),
                 );
               },
+              onPointerPanZoomStart: (e) {
+                _stopTrackpadFling();
+                _trackpadWheelCarryX = 0.0;
+                _trackpadWheelCarryY = 0.0;
+                _swallowedWeChatPanZoom = false;
+                final (nx, ny) = norm(e.localPosition);
+                if (_controlEnabled) {
+                  final wxRect = _hitTestWeChatGuard(targetDisplayId, nx, ny);
+                  if (wxRect != null) {
+                    _swallowedWeChatPanZoom = true;
+                    _notifyWeChatBlocked(
+                      '已拦截微信窗口双指滚动（防踢线保护中）',
+                      rect: wxRect,
+                    );
+                    return;
+                  }
+                }
+                _panVelocityTracker = gestures.VelocityTracker.withKind(e.kind)
+                  ..addPosition(e.timeStamp, Offset.zero);
+                _lastPanMoveTimestamp = e.timeStamp;
+                _coalescer?.add(
+                  PointerMoveAbsEvent(
+                    displayId: targetDisplayId,
+                    x: nx,
+                    y: ny,
+                  ),
+                );
+              },
+              onPointerPanZoomUpdate: (e) {
+                if (_swallowedWeChatPanZoom) return;
+                final (nx, ny) = norm(e.localPosition);
+                if (_controlEnabled) {
+                  final wxRect = _hitTestWeChatGuard(targetDisplayId, nx, ny);
+                  if (wxRect != null) {
+                    _swallowedWeChatPanZoom = true;
+                    _panVelocityTracker = null;
+                    _notifyWeChatBlocked(
+                      '已拦截微信窗口双指滚动（防踢线保护中）',
+                      rect: wxRect,
+                    );
+                    return;
+                  }
+                }
+                _panVelocityTracker?.addPosition(e.timeStamp, e.localPan);
+                if (e.localPanDelta != Offset.zero) {
+                  _lastPanMoveTimestamp = e.timeStamp;
+                  _emitTrackpadPanDelta(targetDisplayId, e.localPanDelta);
+                }
+              },
+              onPointerPanZoomEnd: (e) {
+                _startTrackpadFlingIfNeeded(targetDisplayId, e.timeStamp);
+                _swallowedWeChatPanZoom = false;
+                _trackpadWheelCarryX = 0.0;
+                _trackpadWheelCarryY = 0.0;
+              },
               onPointerSignal: (signal) {
                 if (signal is gestures.PointerScrollEvent) {
+                  _stopTrackpadFling();
                   final (nx, ny) = norm(signal.localPosition);
                   if (_controlEnabled) {
                     final wxRect = _hitTestWeChatGuard(targetDisplayId, nx, ny);
@@ -1843,13 +2035,28 @@ class _LinkScreenViewState extends State<LinkScreenView>
                       return;
                     }
                   }
+                  final shiftHorizontal =
+                      signal.scrollDelta.dx == 0.0 &&
+                      HardwareKeyboard.instance.isShiftPressed;
+                  final rawDx = shiftHorizontal
+                      ? signal.scrollDelta.dy
+                      : signal.scrollDelta.dx;
+                  final rawDy = shiftHorizontal ? 0.0 : signal.scrollDelta.dy;
                   // Normalize Flutter desktop pixel scroll deltas to Win32
-                  // WHEEL_DELTA (120) notches expected by native injectors.
+                  // WHEEL_DELTA (120) notches with sub-unit carry so high-res
+                  // smooth scroll deltas never round down to 0 in native SendInput.
+                  final unitsX = rawDx + _wheelSignalCarryX;
+                  final unitsY = -rawDy + _wheelSignalCarryY;
+                  final wholeX = unitsX.round();
+                  final wholeY = unitsY.round();
+                  _wheelSignalCarryX = unitsX - wholeX;
+                  _wheelSignalCarryY = unitsY - wholeY;
+                  if (wholeX == 0 && wholeY == 0) return;
                   _coalescer?.add(
                     PointerScrollEvent(
                       displayId: targetDisplayId,
-                      dx: signal.scrollDelta.dx / 120.0,
-                      dy: -signal.scrollDelta.dy / 120.0,
+                      dx: wholeX / 120.0,
+                      dy: wholeY / 120.0,
                     ),
                   );
                 }

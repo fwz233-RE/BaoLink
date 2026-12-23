@@ -240,10 +240,34 @@ class IrohLinkConnection implements LinkConnection {
   @override
   bool get isClosed => _connection.isClosed;
 
+  static List<InternetAddress> _cachedLocalAddrs = const [];
+  static DateTime _localAddrsFetchedAt = DateTime.fromMillisecondsSinceEpoch(0);
+
+  static Future<List<InternetAddress>> _localInterfaceAddresses() async {
+    final now = DateTime.now();
+    if (now.difference(_localAddrsFetchedAt) < const Duration(seconds: 4) &&
+        _cachedLocalAddrs.isNotEmpty) {
+      return _cachedLocalAddrs;
+    }
+    try {
+      final interfaces = await NetworkInterface.list(
+        includeLoopback: false,
+        includeLinkLocal: false,
+      );
+      _cachedLocalAddrs = [
+        for (final iface in interfaces) ...iface.addresses,
+      ];
+      _localAddrsFetchedAt = now;
+    } on Object {
+      // Keep last snapshot or empty list if interfaces cannot be queried.
+    }
+    return _cachedLocalAddrs;
+  }
+
   @override
   Future<LinkPath> path() async {
     try {
-      return _path(await _connection.info());
+      return await _path(await _connection.info());
     } on Object {
       return LinkPath.none;
     }
@@ -253,23 +277,31 @@ class IrohLinkConnection implements LinkConnection {
   Stream<LinkPath> get paths async* {
     LinkPath? last;
     await for (final info in _connection.watch()) {
-      final path = _path(info);
+      final path = await _path(info);
       if (path != last) yield last = path;
     }
   }
 
-  static LinkPath _path(IrohPathInfo info) => switch (info.selected) {
-    null => LinkPath.none,
-    final IrohPath path when path.isRelay => LinkPath(
-      LinkPathKind.relay,
-      rtt: path.rtt,
-      relay: path.addr,
-    ),
-    final IrohPath path => LinkPath(
-      isLanAddress(path.addr) ? LinkPathKind.lan : LinkPathKind.direct,
-      rtt: path.rtt,
-    ),
-  };
+  static Future<LinkPath> _path(IrohPathInfo info) async {
+    final selected = info.selected;
+    if (selected == null) return LinkPath.none;
+    if (selected.isRelay) {
+      return LinkPath(
+        LinkPathKind.relay,
+        rtt: selected.rtt,
+        relay: selected.addr,
+      );
+    }
+    var isLan = isLanAddress(selected.addr);
+    if (!isLan) {
+      final localAddrs = await _localInterfaceAddresses();
+      isLan = isSameLocalSubnetAddress(selected.addr, localAddrs);
+    }
+    return LinkPath(
+      isLan ? LinkPathKind.lan : LinkPathKind.direct,
+      rtt: selected.rtt,
+    );
+  }
 
   @override
   void close([int code = 0]) {

@@ -384,16 +384,30 @@ class LinkClientController extends ChangeNotifier {
     });
   Stream<LinkEvent> get events => _events.stream;
 
-  bool get isConnected => _phase == LinkClientPhase.connected && _peer != null;
+  bool get isConnected => phase == LinkClientPhase.connected && peer != null;
   bool get hasPairedDesktop => _desktops.isNotEmpty;
+
+  /// Remote Screen Direct Control is strictly available only when connected on
+  /// the same Wi-Fi / local network ([LinkPathKind.lan]).
+  bool get canUseRemoteScreen =>
+      isConnected && currentPath.kind == LinkPathKind.lan;
 
   LinkSessionMirror mirrorFor(String desktopId) =>
       _mirrors.putIfAbsent(desktopId, LinkSessionMirror.new);
 
   void setMainMode(BaoLinkMainMode mode) {
+    if (mode == BaoLinkMainMode.remoteScreen && !canUseRemoteScreen) {
+      return;
+    }
     if (_mainMode == mode) return;
     _mainMode = mode;
     notifyListeners();
+  }
+
+  void _enforceSameWifiModeGuard() {
+    if (_mainMode == BaoLinkMainMode.remoteScreen && !canUseRemoteScreen) {
+      _mainMode = BaoLinkMainMode.workbench;
+    }
   }
 
   void openPairingModal() {
@@ -1076,10 +1090,12 @@ class LinkClientController extends ChangeNotifier {
     _phase = LinkClientPhase.connected;
     _errorMessage = null;
     _currentPath = await peer.connection.path();
+    _enforceSameWifiModeGuard();
 
     _pathSub = peer.connection.paths.listen((path) {
       if (generation != _connectGeneration || _disposed) return;
       _currentPath = path;
+      _enforceSameWifiModeGuard();
       notifyListeners();
     });
 
@@ -1105,6 +1121,7 @@ class LinkClientController extends ChangeNotifier {
         if (generation != _connectGeneration || _disposed) return;
         _currentPath = LinkPath.none;
         _peer = null;
+        _enforceSameWifiModeGuard();
         _scheduleReconnect();
       }),
     );
@@ -1146,6 +1163,7 @@ class LinkClientController extends ChangeNotifier {
     if (_disposed || _desktops.isEmpty) return;
     _reconnectTimer?.cancel();
     _phase = LinkClientPhase.reconnecting;
+    _enforceSameWifiModeGuard();
     final seconds = switch (_reconnectAttempt++) {
       0 => 1,
       1 => 2,
@@ -1167,6 +1185,7 @@ class LinkClientController extends ChangeNotifier {
     final old = _peer;
     _peer = null;
     _currentPath = LinkPath.none;
+    _enforceSameWifiModeGuard();
     if (old != null && !old.isClosed) {
       await old.close();
     }
