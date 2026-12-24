@@ -86,7 +86,7 @@ flowchart LR
 
 ```bash
 # x86_64 (amd64)
-sudo apt install ./BaoLink-1.0.3-linux-amd64.deb
+sudo apt install ./BaoLink-1.0.4-linux-amd64.deb
 ```
 
 ### 关于 Windows 客户端（及 Linux ARM64）
